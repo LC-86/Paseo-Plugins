@@ -473,6 +473,289 @@ index 697f848..e204528 100644
      });
      expect(queue.state.get("agent")).toEqual([]);
    });
+diff --git a/packages/app/src/composer/input/enhanced-editor.web.tsx b/packages/app/src/composer/input/enhanced-editor.web.tsx
+index 05a26da..4ebe035 100644
+--- a/packages/app/src/composer/input/enhanced-editor.web.tsx
++++ b/packages/app/src/composer/input/enhanced-editor.web.tsx
+@@ -8,10 +8,11 @@ import {
+   StateEffect,
+   StateField,
+   type ChangeDesc,
++  type Extension,
+   type Transaction,
+ } from "@codemirror/state";
+ import { Decoration, EditorView, WidgetType, keymap, placeholder } from "@codemirror/view";
+-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
++import { defaultKeymap, history, historyField, historyKeymap } from "@codemirror/commands";
+ import type { EditingTextInputHandle } from "@/components/ui/text-input";
+ import { WORKSPACE_FILE_DRAG_MIME } from "@/attachments/workspace-file-drag";
+ import { findRecognizedSkillReferences } from "@/utils/agent-command-autocomplete";
+@@ -28,6 +29,7 @@ const setSkills = StateEffect.define<SkillCatalog>();
+ const refreshSkills = StateEffect.define<null>();
+ const ownerReplacement = Annotation.define<boolean>();
+ const undoHistory = new Compartment();
++const editorStateFields = { history: historyField };
+ const SVG_NS = "http://www.w3.org/2000/svg";
+ 
+ class SkillIcon extends WidgetType {
+@@ -159,10 +161,15 @@ export const EnhancedComposerEditor = forwardRef<
+   latest.current = props;
+   const settings = useRef(new Compartment());
+   const initialText = useRef(props.initialValue);
++  const retained = useRef<{
++    snapshot: unknown;
++    text: string;
++    selection: ReturnType<typeof selectionOf>;
++  } | null>(null);
+ 
+   useLayoutEffect(() => {
+     if (!container.current) return;
+-    let lastPublished = initialText.current;
++    let lastPublished = retained.current?.text ?? initialText.current;
+     let unpublishedChanges: ChangeDesc | undefined;
+     let composing = false;
+     let active = true;
+@@ -184,82 +191,92 @@ export const EnhancedComposerEditor = forwardRef<
+         );
+       }
+     }
++    const extensions: Extension[] = [
++      undoHistory.of(history()),
++      keymap.of([...historyKeymap, ...defaultKeymap]),
++      composerTheme,
++      EditorView.lineWrapping,
++      skillDecorations,
++      inlineImageWidgets,
++      inlineImageWidgetTheme,
++      settings.current.of([]),
++      Prec.high(
++        EditorView.domEventHandlers({
++          keydown(event) {
++            latest.current.onKeyPress?.({
++              nativeEvent: event,
++              preventDefault: () => event.preventDefault(),
++            });
++            return event.defaultPrevented;
++          },
++          drop(event) {
++            // Keep files in Paseo's attachment drop zone. CodeMirror otherwise reads them as text.
++            return Boolean(
++              event.dataTransfer?.files.length ||
++              event.dataTransfer?.types.includes(WORKSPACE_FILE_DRAG_MIME),
++            );
++          },
++          focus() {
++            latest.current.onFocus();
++            return false;
++          },
++          blur() {
++            latest.current.onBlur();
++            return false;
++          },
++          compositionstart() {
++            composing = true;
++            return false;
++          },
++          compositionend(_event, composingView) {
++            composing = false;
++            queueMicrotask(() => {
++              if (!active) return;
++              composingView.dispatch({ effects: refreshSkills.of(null) });
++              publish(composingView);
++            });
++            return false;
++          },
++        }),
++      ),
++      EditorView.updateListener.of((update) => {
++        if (update.transactions.some(isOwnerReplacement)) {
++          lastPublished = update.state.doc.toString();
++          unpublishedChanges = undefined;
++          return;
++        }
++        if (update.docChanged) {
++          unpublishedChanges = unpublishedChanges?.composeDesc(update.changes) ?? update.changes;
++          if (!composing) publish(update.view);
++        }
++        if (update.docChanged || update.selectionSet) {
++          latest.current.onSelectionChange({
++            nativeEvent: { selection: selectionOf(update.view) },
++          });
++        }
++      }),
++    ];
++    const state = retained.current
++      ? EditorState.fromJSON(retained.current.snapshot, { extensions }, editorStateFields)
++      : EditorState.create({
++          doc: initialText.current,
++          selection: { anchor: initialText.current.length },
++          extensions,
++        });
+     const view = new EditorView({
+       parent: container.current,
+-      state: EditorState.create({
+-        doc: initialText.current,
+-        selection: { anchor: initialText.current.length },
+-        extensions: [
+-          undoHistory.of(history()),
+-          keymap.of([...historyKeymap, ...defaultKeymap]),
+-          composerTheme,
+-          EditorView.lineWrapping,
+-          skillDecorations,
+-          inlineImageWidgets,
+-          inlineImageWidgetTheme,
+-          settings.current.of([]),
+-          Prec.high(
+-            EditorView.domEventHandlers({
+-              keydown(event) {
+-                latest.current.onKeyPress?.({
+-                  nativeEvent: event,
+-                  preventDefault: () => event.preventDefault(),
+-                });
+-                return event.defaultPrevented;
+-              },
+-              drop(event) {
+-                // Keep files in Paseo's attachment drop zone. CodeMirror otherwise reads them as text.
+-                return Boolean(
+-                  event.dataTransfer?.files.length ||
+-                  event.dataTransfer?.types.includes(WORKSPACE_FILE_DRAG_MIME),
+-                );
+-              },
+-              focus() {
+-                latest.current.onFocus();
+-                return false;
+-              },
+-              blur() {
+-                latest.current.onBlur();
+-                return false;
+-              },
+-              compositionstart() {
+-                composing = true;
+-                return false;
+-              },
+-              compositionend(_event, composingView) {
+-                composing = false;
+-                queueMicrotask(() => {
+-                  if (!active) return;
+-                  composingView.dispatch({ effects: refreshSkills.of(null) });
+-                  publish(composingView);
+-                });
+-                return false;
+-              },
+-            }),
+-          ),
+-          EditorView.updateListener.of((update) => {
+-            if (update.transactions.some(isOwnerReplacement)) {
+-              lastPublished = update.state.doc.toString();
+-              unpublishedChanges = undefined;
+-              return;
+-            }
+-            if (update.docChanged) {
+-              unpublishedChanges =
+-                unpublishedChanges?.composeDesc(update.changes) ?? update.changes;
+-              if (!composing) publish(update.view);
+-            }
+-            if (update.docChanged || update.selectionSet) {
+-              latest.current.onSelectionChange({
+-                nativeEvent: { selection: selectionOf(update.view) },
+-              });
+-            }
+-          }),
+-        ],
+-      }),
++      state,
+     });
+     editor.current = view;
++    retained.current = null;
+     return () => {
+       active = false;
++      // Hidden chats disconnect layout effects but retain their React state and refs.
++      retained.current = {
++        snapshot: view.state.toJSON(editorStateFields),
++        text: view.state.doc.toString(),
++        selection: selectionOf(view),
++      };
+       view.destroy();
+       editor.current = null;
+     };
+@@ -298,8 +315,12 @@ export const EnhancedComposerEditor = forwardRef<
+       focus: () => editor.current?.focus(),
+       blur: () => editor.current?.contentDOM.blur(),
+       isFocused: () => editor.current?.hasFocus ?? false,
+-      getText: () => editor.current?.state.doc.toString() ?? initialText.current,
+-      getSelection: () => (editor.current ? selectionOf(editor.current) : { start: 0, end: 0 }),
++      getText: () =>
++        editor.current?.state.doc.toString() ?? retained.current?.text ?? initialText.current,
++      getSelection: () =>
++        editor.current
++          ? selectionOf(editor.current)
++          : (retained.current?.selection ?? { start: 0, end: 0 }),
+       replaceText: (text, selection) => {
+         if (editor.current) replaceComposerText(editor.current, text, selection);
+       },
+diff --git a/packages/app/src/composer/input/text-input.web.browser.test.tsx b/packages/app/src/composer/input/text-input.web.browser.test.tsx
+index ef49dda..7edd183 100644
+--- a/packages/app/src/composer/input/text-input.web.browser.test.tsx
++++ b/packages/app/src/composer/input/text-input.web.browser.test.tsx
+@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it } from "vitest";
+ import { userEvent } from "vitest/browser";
+ import { EditingTextInput as ComposerTextInput } from "@/components/ui/text-input/text-input.web";
+ import type { EditingTextInputHandle as ComposerTextInputHandle } from "@/components/ui/text-input";
++import { RetainedPanelActivity } from "@/components/retained-panel";
++import { RetainedChatContent } from "@/panels/retained-chat-content.web";
+ import { EnhancedComposerEditor } from "./enhanced-editor.web";
+ 
+ interface MountedInput {
+@@ -243,6 +245,49 @@ describe("ComposerTextInput web IME composition", () => {
+ });
+ 
+ describe("Composer enhanced web input", () => {
++  it("keeps the rich draft and selection when returning to a retained chat", async () => {
++    const recorder = createTextRecorder();
++    const mounted = mountInput(recorder.onChangeText);
++    const render = (active: boolean) =>
++      act(() => {
++        mounted.root.render(
++          <RetainedPanelActivity active={active}>
++            <RetainedChatContent>
++              <EnhancedComposerEditor
++                ref={mounted.inputRef}
++                initialValue=""
++                style={ENHANCED_INPUT_STYLE}
++                placeholder="Message agent"
++                accessibilityLabel="Message agent"
++                skills={[]}
++                editable
++                onChangeText={recorder.onChangeText}
++                onFocus={noop}
++                onBlur={noop}
++                onKeyPress={undefined}
++                onSelectionChange={noop}
++              />
++            </RetainedChatContent>
++          </RetainedPanelActivity>,
++        );
++      });
++    render(true);
++    act(() => {
++      mounted.inputRef.current?.insertText?.("a retained draft");
++      mounted.inputRef.current?.setSelection({ start: 2, end: 10 });
++    });
++    expect(mounted.inputRef.current?.getText()).toBe("a retained draft");
++    expect(mounted.inputRef.current?.getSelection?.()).toEqual({ start: 2, end: 10 });
++    render(false);
++    render(true);
++    expect(mounted.inputRef.current?.getText()).toBe("a retained draft");
++    expect(mounted.inputRef.current?.getSelection?.()).toEqual({ start: 2, end: 10 });
++    mounted.inputRef.current?.focus();
++    const modifier = navigator.platform.startsWith("Mac") ? "Meta" : "Control";
++    await act(async () => userEvent.keyboard(`[${modifier}Left>]z[/${modifier}Left]`));
++    expect(mounted.inputRef.current?.getText()).toBe("");
++  });
++
+   it("displays a removable image at its draft position without changing the prompt", async () => {
+     const recorder = createTextRecorder();
+     const mounted = mountInput(recorder.onChangeText);
 diff --git a/packages/server/src/server/agent/providers/claude/agent.test.ts b/packages/server/src/server/agent/providers/claude/agent.test.ts
 index dfa763f..874b291 100644
 --- a/packages/server/src/server/agent/providers/claude/agent.test.ts

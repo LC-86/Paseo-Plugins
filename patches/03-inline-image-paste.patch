@@ -1,0 +1,1877 @@
+diff --git a/packages/app/src/attachments/types.ts b/packages/app/src/attachments/types.ts
+index 75ae6ae..4ce0559 100644
+--- a/packages/app/src/attachments/types.ts
++++ b/packages/app/src/attachments/types.ts
+@@ -104,7 +104,7 @@ export interface WorkspaceFileComposerAttachment {
+ }
+ 
+ export type UserComposerAttachment =
+-  | { kind: "image"; metadata: AttachmentMetadata }
++  | { kind: "image"; metadata: AttachmentMetadata; inlineOffset?: number }
+   | { kind: "file"; attachment: UploadedFileAttachment }
+   | WorkspaceFileComposerAttachment
+   | PluginResourceComposerAttachment
+diff --git a/packages/app/src/components/attachment-pill.tsx b/packages/app/src/components/attachment-pill.tsx
+index aaa59e0..0dfe77e 100644
+--- a/packages/app/src/components/attachment-pill.tsx
++++ b/packages/app/src/components/attachment-pill.tsx
+@@ -13,9 +13,9 @@ import type { Theme } from "@/styles/theme";
+ const ATTACHMENT_CONTENT_HEIGHT = 48;
+ 
+ interface AttachmentPillProps {
+-  onOpen: () => void;
++  onOpen?: () => void;
+   onRemove: () => void;
+-  openAccessibilityLabel: string;
++  openAccessibilityLabel?: string;
+   removeAccessibilityLabel: string;
+   disabled?: boolean;
+   testID?: string;
+@@ -34,7 +34,7 @@ export function AttachmentPill({
+   const isCompact = useIsCompactFormFactor();
+   const [isBodyHovered, setIsBodyHovered] = useState(false);
+   const [isCloseHovered, setIsCloseHovered] = useState(false);
+-  const alwaysShow = isNative || isCompact;
++  const alwaysShow = !onOpen || isNative || isCompact;
+   const showRemove = alwaysShow || isBodyHovered || isCloseHovered;
+   const closeButtonStyle = useMemo(
+     () => [styles.closeButton, !showRemove && styles.closeButtonHidden],
+@@ -46,18 +46,22 @@ export function AttachmentPill({
+   const handleCloseHoverOut = useCallback(() => setIsCloseHovered(false), []);
+   return (
+     <View style={styles.wrapper}>
+-      <Pressable
+-        testID={testID}
+-        onPress={onOpen}
+-        disabled={disabled}
+-        onHoverIn={handleBodyHoverIn}
+-        onHoverOut={handleBodyHoverOut}
+-        accessibilityRole="button"
+-        accessibilityLabel={openAccessibilityLabel}
+-        style={styles.frame}
+-      >
+-        {children}
+-      </Pressable>
++      {onOpen ? (
++        <Pressable
++          testID={testID}
++          onPress={onOpen}
++          disabled={disabled}
++          onHoverIn={handleBodyHoverIn}
++          onHoverOut={handleBodyHoverOut}
++          accessibilityRole="button"
++          accessibilityLabel={openAccessibilityLabel}
++          style={styles.frame}
++        >
++          {children}
++        </Pressable>
++      ) : (
++        <AttachmentFrame testID={testID}>{children}</AttachmentFrame>
++      )}
+       <Pressable
+         onPress={onRemove}
+         disabled={disabled}
+@@ -134,7 +138,10 @@ export function AttachmentLabel({ icon, title, subtitle }: AttachmentLabelProps)
+ /** Square image preview pill body. */
+ export function AttachmentThumbnail({ metadata }: { metadata: AttachmentMetadata }) {
+   const preview = useAttachmentPreviewUrl(metadata);
+-  const uri = preview.status === "ready" ? preview.url : null;
++  return <AttachmentImagePreview uri={preview.status === "ready" ? preview.url : null} />;
++}
++
++export function AttachmentImagePreview({ uri }: { uri: string | null }) {
+   const source = useMemo(() => (uri ? { uri } : null), [uri]);
+   if (!source) {
+     return <View style={styles.thumbnailPlaceholder} />;
+diff --git a/packages/app/src/components/workspace-setup-dialog.tsx b/packages/app/src/components/workspace-setup-dialog.tsx
+index 3e2f8c7..b87270b 100644
+--- a/packages/app/src/components/workspace-setup-dialog.tsx
++++ b/packages/app/src/components/workspace-setup-dialog.tsx
+@@ -454,6 +454,7 @@ export function WorkspaceSetupDialog() {
+             onSubmitMessage={handleCreateChatAgent}
+             isSubmitLoading={pendingAction === "chat"}
+             blurOnSubmit={true}
++            draftKey={chatDraft.draftKey}
+             textSource={chatDraft.textSource}
+             onChangeText={chatDraft.editText}
+             textReplacement={chatDraft.textReplacement}
+diff --git a/packages/app/src/composer/actions.ts b/packages/app/src/composer/actions.ts
+index f810ef1..2a34f29 100644
+--- a/packages/app/src/composer/actions.ts
++++ b/packages/app/src/composer/actions.ts
+@@ -28,16 +28,19 @@ export interface QueuedComposerMessage {
+ 
+ export interface AttachmentPersister {
+   persistFromBlob: (input: {
++    id?: string;
+     blob: Blob;
+     mimeType: string;
+     fileName: string | null;
+   }) => Promise<AttachmentMetadata>;
+   persistFromFileUri: (input: {
++    id?: string;
+     uri: string;
+     mimeType: string;
+     fileName: string | null;
+   }) => Promise<AttachmentMetadata>;
+   persistFromDataUrl: (input: {
++    id?: string;
+     dataUrl: string;
+     mimeType: string;
+     fileName: string | null;
+@@ -89,38 +92,34 @@ export interface QueueWriter {
+ 
+ export async function pickAndPersistImages(input: {
+   pickImages: () => Promise<PickedImageAttachmentInput[] | null>;
+-  persister: Pick<
+-    AttachmentPersister,
+-    "persistFromBlob" | "persistFromFileUri" | "persistFromDataUrl"
+-  >;
++  persister: ImageAttachmentPersister;
+ }): Promise<AttachmentMetadata[]> {
+   const result = await input.pickImages();
+   if (!result?.length) return [];
+-  return await Promise.all(
+-    result.map(async (picked) => {
+-      const fileName = picked.fileName ?? null;
+-      const mimeType = picked.mimeType;
+-      if (picked.source.kind === "blob") {
+-        return await input.persister.persistFromBlob({
+-          blob: picked.source.blob,
+-          mimeType,
+-          fileName,
+-        });
+-      }
+-      if (picked.source.kind === "data_url") {
+-        return await input.persister.persistFromDataUrl({
+-          dataUrl: picked.source.dataUrl,
+-          mimeType,
+-          fileName,
+-        });
+-      }
+-      return await input.persister.persistFromFileUri({
+-        uri: picked.source.uri,
+-        mimeType,
+-        fileName,
+-      });
+-    }),
+-  );
++  return await Promise.all(result.map((picked) => persistPickedImage(picked, input.persister)));
++}
++
++export type ImageAttachmentPersister = Pick<
++  AttachmentPersister,
++  "persistFromBlob" | "persistFromFileUri" | "persistFromDataUrl"
++>;
++
++export function persistPickedImage(
++  picked: PickedImageAttachmentInput,
++  persister: ImageAttachmentPersister,
++  id?: string,
++): Promise<AttachmentMetadata> {
++  const { source, mimeType } = picked;
++  const options = {
++    mimeType,
++    fileName: picked.fileName ?? null,
++    ...(id === undefined ? {} : { id }),
++  };
++  if (source.kind === "blob") return persister.persistFromBlob({ ...options, blob: source.blob });
++  if (source.kind === "data_url") {
++    return persister.persistFromDataUrl({ ...options, dataUrl: source.dataUrl });
++  }
++  return persister.persistFromFileUri({ ...options, uri: source.uri });
+ }
+ 
+ export async function uploadFileAttachments(input: {
+diff --git a/packages/app/src/composer/attachments/inline-image-intake.ts b/packages/app/src/composer/attachments/inline-image-intake.ts
+new file mode 100644
+index 0000000..cadb9c7
+--- /dev/null
++++ b/packages/app/src/composer/attachments/inline-image-intake.ts
+@@ -0,0 +1,67 @@
++import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
++import { deleteAttachments } from "@/attachments/service";
++import { generateAttachmentId } from "@/attachments/utils";
++import { persistPickedImage, type ImageAttachmentPersister } from "@/composer/actions";
++import type { ComposerInputSnapshot } from "@/composer/input/input";
++import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker";
++import { useDraftStore } from "@/stores/draft-store";
++import { pendingInlineImages } from "./pending-inline-images";
++
++export function beginInlineImageInsertion(
++  draftKey: string,
++  snapshot: ComposerInputSnapshot,
++  persister: ImageAttachmentPersister,
++  offset = snapshot.selection.start,
++) {
++  // The composer publishes text after paint, but the insertion owns the live selection.
++  useDraftStore.getState().editDraftText({ draftKey, text: snapshot.text });
++  const insertion = pendingInlineImages.begin(draftKey, Math.min(offset, snapshot.text.length));
++  return {
++    cancel: insertion.cancel,
++    async add(images: readonly PickedImageAttachmentInput[]) {
++      const pending = images.map((picked) => {
++        const id = generateAttachmentId();
++        const { source } = picked;
++        let preview: Blob | string | undefined;
++        if (source.kind === "blob") preview = source.blob;
++        else if (source.kind === "data_url") preview = source.dataUrl;
++        return {
++          id,
++          fileName: picked.fileName || "image",
++          byteSize: source.kind === "blob" ? source.blob.size : undefined,
++          preview,
++          persist: () => persistPickedImage(picked, persister, id),
++        };
++      });
++      const release = pending.map(({ id }) => retainAttachmentForGarbageCollection(id));
++      try {
++        await insertion.add(pending, {
++          commit: (key, metadata, inlineOffset) => {
++            useDraftStore.getState().updateDraftInput({
++              draftKey: key,
++              update: (draft) => ({
++                ...draft,
++                attachments: [...draft.attachments, { kind: "image", metadata, inlineOffset }],
++              }),
++            });
++          },
++          discard: (metadata) => deleteAttachments([metadata]),
++        });
++      } finally {
++        release.forEach((done) => done());
++      }
++    },
++  };
++}
++
++export function removeInlineImageFromDraft(draftKey: string, id: string): void {
++  pendingInlineImages.remove(draftKey, id);
++  const store = useDraftStore.getState();
++  const current = store.getDraftInput(draftKey)?.attachments;
++  if (!current) return;
++  const next = current.filter(
++    (attachment) => attachment.kind !== "image" || attachment.metadata.id !== id,
++  );
++  if (next.length === current.length) return;
++  store.updateDraftInput({ draftKey, update: (draft) => ({ ...draft, attachments: next }) });
++}
+diff --git a/packages/app/src/composer/attachments/inline-image-positions.ts b/packages/app/src/composer/attachments/inline-image-positions.ts
+new file mode 100644
+index 0000000..b77a0e5
+--- /dev/null
++++ b/packages/app/src/composer/attachments/inline-image-positions.ts
+@@ -0,0 +1,48 @@
++import type { ComposerAttachment } from "@/attachments/types";
++
++export type MapImageOffset = (offset: number) => number;
++
++export interface ComposerTextEdit {
++  previousText: string;
++  mapImageOffset: MapImageOffset;
++}
++
++/** The plain editor reports a new value, so infer its single changed range. */
++export function mapImageOffsetsForTextChange(previous: string, next: string): MapImageOffset {
++  let start = 0;
++  let previousEnd = previous.length;
++  let nextEnd = next.length;
++  while (start < previousEnd && start < nextEnd && previous[start] === next[start]) start++;
++  while (
++    previousEnd > start &&
++    nextEnd > start &&
++    previous[previousEnd - 1] === next[nextEnd - 1]
++  ) {
++    previousEnd--;
++    nextEnd--;
++  }
++  return (offset) => {
++    if (offset <= start) return offset;
++    if (offset < previousEnd) return start;
++    return Math.min(next.length, offset + nextEnd - previousEnd);
++  };
++}
++
++export function mapInlineImageAttachments<T extends ComposerAttachment>(
++  attachments: T[],
++  mapOffset: MapImageOffset,
++): T[] {
++  if (
++    !attachments.some(
++      (attachment) => attachment.kind === "image" && attachment.inlineOffset !== undefined,
++    )
++  ) {
++    return attachments;
++  }
++
++  return attachments.map((attachment) => {
++    if (attachment.kind !== "image" || attachment.inlineOffset === undefined) return attachment;
++    const inlineOffset = mapOffset(attachment.inlineOffset);
++    return inlineOffset === attachment.inlineOffset ? attachment : { ...attachment, inlineOffset };
++  });
++}
+diff --git a/packages/app/src/composer/attachments/inline-image-preview.tsx b/packages/app/src/composer/attachments/inline-image-preview.tsx
+new file mode 100644
+index 0000000..0c5b6e3
+--- /dev/null
++++ b/packages/app/src/composer/attachments/inline-image-preview.tsx
+@@ -0,0 +1,31 @@
++import { useCallback, useEffect, useState } from "react";
++import { AttachmentImagePreview, AttachmentPill } from "@/components/attachment-pill";
++import type { PendingInlineImage } from "./pending-inline-images";
++
++export function PendingInlineImagePill({
++  image,
++  onRemove,
++  removeLabel,
++}: {
++  image: PendingInlineImage;
++  onRemove: (id: string) => void;
++  removeLabel: string;
++}) {
++  const [preview, setPreview] = useState<string | null>(null);
++  useEffect(() => {
++    if (!image.preview || typeof image.preview === "string") return;
++    const url = URL.createObjectURL(image.preview);
++    setPreview(url);
++    return () => URL.revokeObjectURL(url);
++  }, [image.preview]);
++  const remove = useCallback(() => onRemove(image.id), [image.id, onRemove]);
++  return (
++    <AttachmentPill
++      testID="composer-pending-image-attachment"
++      onRemove={remove}
++      removeAccessibilityLabel={`${removeLabel}: ${image.fileName}`}
++    >
++      <AttachmentImagePreview uri={typeof image.preview === "string" ? image.preview : preview} />
++    </AttachmentPill>
++  );
++}
+diff --git a/packages/app/src/composer/attachments/pending-inline-images.test.ts b/packages/app/src/composer/attachments/pending-inline-images.test.ts
+new file mode 100644
+index 0000000..15af092
+--- /dev/null
++++ b/packages/app/src/composer/attachments/pending-inline-images.test.ts
+@@ -0,0 +1,46 @@
++import { expect, it } from "vitest";
++import type { AttachmentMetadata } from "@/attachments/types";
++import { PendingInlineImages } from "./pending-inline-images";
++
++it("keeps each paste with the draft and position where it began, unless removed", async () => {
++  const images = new PendingInlineImages();
++  const committed: { draftKey: string; id: string; offset: number }[] = [];
++  const discarded: string[] = [];
++  const saved = {
++    mimeType: "image/png",
++    fileName: "same.png",
++    byteSize: 67,
++    storageType: "desktop-file",
++    storageKey: "same.png",
++    createdAt: 1,
++  } as const;
++  const first = Promise.withResolvers<AttachmentMetadata>();
++  const second = Promise.withResolvers<AttachmentMetadata>();
++  const insertion = images.begin("draft-a", 4);
++
++  const settled = insertion.add(
++    [
++      { id: "first", fileName: "same.png", byteSize: 67, persist: () => first.promise },
++      { id: "second", fileName: "same.png", byteSize: 67, persist: () => second.promise },
++    ],
++    {
++      commit: (draftKey, attachment, offset) =>
++        committed.push({ draftKey, id: attachment.id, offset }),
++      discard: async (attachment) => {
++        discarded.push(attachment.id);
++      },
++    },
++  );
++
++  expect(images.get("draft-a").map((image) => image.id)).toEqual(["first", "second"]);
++  expect(images.get("draft-b")).toEqual([]);
++  images.remove("draft-a", "first");
++  images.mapOffsets("draft-a", (offset) => offset + 3);
++  first.resolve({ ...saved, id: "first" });
++  second.resolve({ ...saved, id: "second" });
++  await settled;
++
++  expect(committed).toEqual([{ draftKey: "draft-a", id: "second", offset: 7 }]);
++  expect(discarded).toEqual(["first"]);
++  expect(images.get("draft-a")).toEqual([]);
++});
+diff --git a/packages/app/src/composer/attachments/pending-inline-images.ts b/packages/app/src/composer/attachments/pending-inline-images.ts
+new file mode 100644
+index 0000000..84adeed
+--- /dev/null
++++ b/packages/app/src/composer/attachments/pending-inline-images.ts
+@@ -0,0 +1,119 @@
++import type { AttachmentMetadata } from "@/attachments/types";
++import type { MapImageOffset } from "./inline-image-positions";
++
++export interface InlineImageReference {
++  id: string;
++  offset: number;
++  fileName: string;
++  byteSize?: number | null;
++}
++
++export interface PendingInlineImage extends InlineImageReference {
++  preview?: Blob | string;
++}
++
++interface ImageToPrepare extends Omit<PendingInlineImage, "offset"> {
++  persist: () => Promise<AttachmentMetadata>;
++}
++
++interface ImageDestination {
++  commit: (draftKey: string, attachment: AttachmentMetadata, offset: number) => void;
++  discard: (attachment: AttachmentMetadata) => Promise<void>;
++}
++
++const NO_IMAGES: readonly PendingInlineImage[] = [];
++
++export class PendingInlineImages {
++  private readonly pending = new Map<string, readonly PendingInlineImage[]>();
++  private readonly anchors = new Map<string, Set<{ offset: number }>>();
++  private readonly listeners = new Set<() => void>();
++
++  subscribe = (listener: () => void) => {
++    this.listeners.add(listener);
++    return () => this.listeners.delete(listener);
++  };
++
++  get(draftKey: string | undefined): readonly PendingInlineImage[] {
++    return (draftKey === undefined ? undefined : this.pending.get(draftKey)) ?? NO_IMAGES;
++  }
++
++  hasInsertion(draftKey: string): boolean {
++    return this.pending.has(draftKey) || this.anchors.has(draftKey);
++  }
++
++  begin(draftKey: string, offset: number) {
++    const anchor = { offset };
++    const anchors = this.anchors.get(draftKey) ?? new Set<{ offset: number }>();
++    this.anchors.set(draftKey, anchors);
++    anchors.add(anchor);
++
++    const cancel = () => {
++      const current = this.anchors.get(draftKey);
++      const removed = current?.delete(anchor) ?? false;
++      if (removed && current?.size === 0) this.anchors.delete(draftKey);
++      return removed;
++    };
++
++    return {
++      cancel,
++      add: async (images: readonly ImageToPrepare[], destination: ImageDestination) => {
++        if (!cancel() || images.length === 0) return;
++        this.set(draftKey, [
++          ...this.get(draftKey),
++          ...images.map(({ id, fileName, byteSize, preview }) => ({
++            id,
++            fileName,
++            byteSize,
++            preview,
++            offset: anchor.offset,
++          })),
++        ]);
++        const results = await Promise.allSettled(
++          images.map(async ({ id, persist }) => {
++            try {
++              const metadata = await persist();
++              const reservation = this.get(draftKey).find((image) => image.id === id);
++              if (reservation) destination.commit(draftKey, metadata, reservation.offset);
++              else await destination.discard(metadata);
++            } finally {
++              this.remove(draftKey, id);
++            }
++          }),
++        );
++        const failure = results.find((result) => result.status === "rejected");
++        if (failure) throw failure.reason;
++      },
++    };
++  }
++
++  mapOffsets(draftKey: string, mapOffset: MapImageOffset): void {
++    for (const anchor of this.anchors.get(draftKey) ?? []) {
++      anchor.offset = mapOffset(anchor.offset);
++    }
++    const images = this.get(draftKey);
++    const next = images.map((image) => {
++      const offset = mapOffset(image.offset);
++      return offset === image.offset ? image : { ...image, offset };
++    });
++    if (next.some((image, index) => image !== images[index])) this.set(draftKey, next);
++  }
++
++  remove(draftKey: string, id: string): void {
++    const current = this.get(draftKey);
++    const next = current.filter((image) => image.id !== id);
++    if (next.length !== current.length) this.set(draftKey, next);
++  }
++
++  clear(draftKey: string): void {
++    this.anchors.delete(draftKey);
++    if (this.pending.has(draftKey)) this.set(draftKey, NO_IMAGES);
++  }
++
++  private set(draftKey: string, images: readonly PendingInlineImage[]): void {
++    if (images.length === 0) this.pending.delete(draftKey);
++    else this.pending.set(draftKey, images);
++    for (const listener of this.listeners) listener();
++  }
++}
++
++export const pendingInlineImages = new PendingInlineImages();
+diff --git a/packages/app/src/composer/draft/input-draft.ts b/packages/app/src/composer/draft/input-draft.ts
+index 90e3c34..b3019e3 100644
+--- a/packages/app/src/composer/draft/input-draft.ts
++++ b/packages/app/src/composer/draft/input-draft.ts
+@@ -28,6 +28,8 @@ import { AfterPaintPublication } from "@/composer/after-paint-publication";
+ import { useShallow } from "zustand/shallow";
+ import type { ComposerTextSource } from "@/composer/text-source";
+ import { isWeb } from "@/constants/platform";
++import type { ComposerTextEdit } from "@/composer/attachments/inline-image-positions";
++import { pendingInlineImages } from "@/composer/attachments/pending-inline-images";
+ 
+ const NO_METADATA: Record<string, JsonValue> = {};
+ 
+@@ -63,8 +65,9 @@ type DraftComposerState = UseAgentFormStateResult & {
+ };
+ 
+ export interface AgentInputDraft {
++  draftKey: string;
+   textSource: ComposerTextSource;
+-  editText: (text: string) => void;
++  editText: (text: string, edit?: ComposerTextEdit) => void;
+   replaceText: (text: string) => void;
+   textReplacement: TextReplacement;
+   attachments: UserComposerAttachment[];
+@@ -170,12 +173,17 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
+   }, [draftKey, publishTextReplacement, replacementRequest, textPublication, textSource]);
+ 
+   const editText = useCallback(
+-    (nextText: string) => {
+-      if (isWeb) {
++    (nextText: string, edit?: ComposerTextEdit) => {
++      const store = useDraftStore.getState();
++      const hasAnchoredImages = store.drafts[draftKey]?.input.attachments.some(
++        (attachment) => attachment.kind === "image" && attachment.inlineOffset !== undefined,
++      );
++      if (isWeb && !hasAnchoredImages && !pendingInlineImages.hasInsertion(draftKey)) {
+         textPublication.stage(nextText);
+-      } else {
+-        useDraftStore.getState().editDraftText({ draftKey, text: nextText });
++        return;
+       }
++      textPublication.cancel();
++      store.editDraftText({ draftKey, text: nextText, edit });
+     },
+     [draftKey, textPublication],
+   );
+@@ -387,6 +395,7 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
+   ]);
+ 
+   return {
++    draftKey,
+     textSource,
+     editText,
+     replaceText,
+diff --git a/packages/app/src/composer/draft/workspace-tab.tsx b/packages/app/src/composer/draft/workspace-tab.tsx
+index bffe241..a486b9a 100644
+--- a/packages/app/src/composer/draft/workspace-tab.tsx
++++ b/packages/app/src/composer/draft/workspace-tab.tsx
+@@ -579,6 +579,7 @@ export function WorkspaceDraftComposer({
+         onSubmitMessage={handleCreateFromInput}
+         isSubmitLoading={isSubmitting}
+         blurOnSubmit={true}
++        draftKey={draftInput.draftKey}
+         textSource={draftInput.textSource}
+         onChangeText={draftInput.editText}
+         textReplacement={draftInput.textReplacement}
+diff --git a/packages/app/src/composer/index.tsx b/packages/app/src/composer/index.tsx
+index 7e6acd8..349c18a 100644
+--- a/packages/app/src/composer/index.tsx
++++ b/packages/app/src/composer/index.tsx
+@@ -79,6 +79,7 @@ import type { DroppedItem } from "@/components/file-drop/types";
+ import {
+   MessageInput,
+   type AttachmentMenuItem,
++  type ComposerInputSnapshot,
+   type ComposerKeyPressEvent,
+   type MessageInputRef,
+ } from "./input/input";
+@@ -100,7 +101,7 @@ import {
+   sendQueuedComposerMessageNow,
+   toggleForgeAttachmentFromPicker,
+   uploadFileAttachments,
+-  type AttachmentPersister,
++  type ImageAttachmentPersister,
+   type QueueWriter,
+   type QueuedComposerMessage,
+ } from "@/composer/actions";
+@@ -159,6 +160,23 @@ import type {
+ } from "@/attachments/types";
+ import type { SelectedFile } from "@/attachments/selected-file";
+ import { resolveComposerAttachmentSubmitFormat } from "@/composer/attachments/submit";
++import {
++  mapInlineImageAttachments,
++  type ComposerTextEdit,
++} from "@/composer/attachments/inline-image-positions";
++import {
++  beginInlineImageInsertion,
++  removeInlineImageFromDraft,
++} from "@/composer/attachments/inline-image-intake";
++import { PendingInlineImagePill } from "@/composer/attachments/inline-image-preview";
++import {
++  pendingInlineImages,
++  type InlineImageReference,
++  type PendingInlineImage,
++} from "@/composer/attachments/pending-inline-images";
++import type { InlineImageWidgets } from "./input/enhanced-editor.types";
++import type { ClipboardImageFile } from "@/utils/image-attachments-from-files";
++import { useDraftStore } from "@/stores/draft-store";
+ import { ComposerInputProvider, type ComposerInput } from "@/composer/session";
+ import type { ComposerFocusOptions } from "@/composer/model";
+ import { useRetainedPanelActive } from "@/components/retained-panel";
+@@ -197,10 +215,7 @@ import {
+   type WorkspaceFileDragPayload,
+ } from "@/attachments/workspace-file-drag";
+ 
+-const composerImageAttachmentPersister: Pick<
+-  AttachmentPersister,
+-  "persistFromBlob" | "persistFromDataUrl" | "persistFromFileUri"
+-> = {
++const composerImageAttachmentPersister: ImageAttachmentPersister = {
+   persistFromBlob: persistAttachmentFromBlob,
+   persistFromDataUrl: persistAttachmentFromDataUrl,
+   persistFromFileUri: persistAttachmentFromFileUri,
+@@ -358,9 +373,11 @@ interface RenderAttachmentTrayArgs {
+   serverId: string;
+   selectedAttachments: ComposerAttachment[];
+   pendingFiles: PendingFileAttachment[];
++  pendingImages: readonly PendingInlineImage[];
+   isComposerLocked: boolean;
+   handleOpenAttachment: (attachment: ComposerAttachment) => void;
+   handleRemoveAttachment: (index: number) => void;
++  handleRemoveInlineImage: (id: string) => void;
+   labels: {
+     openImage: string;
+     removeImage: string;
+@@ -375,12 +392,15 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
+     serverId,
+     selectedAttachments,
+     pendingFiles,
++    pendingImages,
+     isComposerLocked,
+     handleOpenAttachment,
+     handleRemoveAttachment,
++    handleRemoveInlineImage,
+     labels,
+   } = args;
+-  if (selectedAttachments.length === 0 && pendingFiles.length === 0) return null;
++  if (selectedAttachments.length === 0 && pendingFiles.length === 0 && pendingImages.length === 0)
++    return null;
+   return (
+     <View style={styles.attachmentTray} testID="composer-attachment-tray">
+       {selectedAttachments.map((attachment, index) =>
+@@ -394,6 +414,14 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
+           labels,
+         }),
+       )}
++      {pendingImages.map((image) => (
++        <PendingInlineImagePill
++          key={image.id}
++          image={image}
++          onRemove={handleRemoveInlineImage}
++          removeLabel={labels.removeImage}
++        />
++      ))}
+       {pendingFiles.map(({ id, file }) => (
+         <AttachmentFrame key={id} testID="composer-pending-file-attachment">
+           <AttachmentLabel
+@@ -976,7 +1004,8 @@ interface ComposerProps {
+   /** When true, blurs the input immediately when submitting. */
+   blurOnSubmit?: boolean;
+   textSource: ComposerTextSource;
+-  onChangeText: (text: string) => void;
++  onChangeText: (text: string, edit?: ComposerTextEdit) => void;
++  draftKey?: string;
+   textReplacement: TextReplacement;
+   attachments: UserComposerAttachment[];
+   attachmentScopeKeys?: readonly string[];
+@@ -1308,6 +1337,7 @@ function ComposerContentImpl({
+   waitForForgeAutoAttachOnSubmit = false,
+   submitBehavior = "clear",
+   blurOnSubmit = false,
++  draftKey,
+   textSource,
+   onChangeText,
+   textReplacement,
+@@ -1339,6 +1369,9 @@ function ComposerContentImpl({
+ }: ComposerContentProps) {
+   const mode = resolveComposerInputMode(inputMode);
+   const { t } = useTranslation();
++  const composerEnhancement = useComposerEnhancement(serverId);
++  const inlineImageEnabled =
++    composerEnhancement.inlineImages && inputMode === "chat" && !readOnly && draftKey !== undefined;
+   const client = useHostRuntimeClient(serverId);
+   const isConnected = useHostRuntimeIsConnected(serverId);
+   const agentDirectoryStatus = useHostRuntimeAgentDirectoryStatus(serverId);
+@@ -1391,6 +1424,18 @@ function ComposerContentImpl({
+     onOpenWorkspaceAttachment,
+   });
+   const setSelectedAttachments = onChangeAttachments;
++  const getPendingImages = useCallback(() => pendingInlineImages.get(draftKey), [draftKey]);
++  const pendingImages = useSyncExternalStore(
++    pendingInlineImages.subscribe,
++    getPendingImages,
++    getPendingImages,
++  );
++  const handleRemoveInlineImage = useCallback(
++    (id: string) => {
++      if (draftKey !== undefined) removeInlineImageFromDraft(draftKey, id);
++    },
++    [draftKey],
++  );
+   const checkoutStatusQuery = useCheckoutStatusQuery({ serverId, cwd });
+   const supportsForgeSearch = useSessionStore(
+     (state) => state.sessions[serverId]?.serverInfo?.features?.forgeSearch === true,
+@@ -1445,6 +1490,40 @@ function ComposerContentImpl({
+   const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
+   const attachButtonRef = useRef<View | null>(null);
+   const messageInputRef = useRef<MessageInputRef>(null);
++  const beginDraftImageInsertion = useCallback(
++    (snapshot = messageInputRef.current?.getInputSnapshot(), offset?: number) => {
++      if (!inlineImageEnabled || draftKey === undefined || !snapshot) return null;
++      return beginInlineImageInsertion(
++        draftKey,
++        snapshot,
++        composerImageAttachmentPersister,
++        offset,
++      );
++    },
++    [draftKey, inlineImageEnabled],
++  );
++  const getOutgoingAttachments = useCallback(
++    (submittedText: string) => {
++      const current =
++        draftKey === undefined
++          ? attachments
++          : (useDraftStore.getState().getDraftInput(draftKey)?.attachments ?? []);
++      const liveText = messageInputRef.current?.getText();
++      if (
++        liveText === undefined ||
++        liveText === submittedText ||
++        liveText.trim() !== submittedText
++      ) {
++        return buildOutgoingAttachments(current);
++      }
++      const trimmedStart = liveText.length - liveText.trimStart().length;
++      const trimmedAttachments = mapInlineImageAttachments(current, (offset) =>
++        Math.max(0, Math.min(submittedText.length, offset - trimmedStart)),
++      );
++      return buildOutgoingAttachments(trimmedAttachments);
++    },
++    [attachments, buildOutgoingAttachments, draftKey],
++  );
+   const pluginAttachments = usePluginAttachmentPicker({
+     serverId,
+     client,
+@@ -1868,7 +1947,8 @@ function ComposerContentImpl({
+ 
+   const handleSubmit = useCallback(
+     (payload: MessagePayload) => {
+-      const outgoingAttachments = buildOutgoingAttachments(attachments);
++      if (getPendingImages().length > 0) return;
++      const outgoingAttachments = getOutgoingAttachments(payload.text);
+       const clientSlashCommand = resolveClientSlashCommand({
+         text: payload.text,
+         hasAttachments: outgoingAttachments.length > 0,
+@@ -1886,12 +1966,14 @@ function ComposerContentImpl({
+       if (blurOnSubmit) {
+         messageInputRef.current?.blur();
+       }
++      if (draftKey !== undefined) pendingInlineImages.clear(draftKey);
+       void sendMessageWithContent(payload.text, outgoingAttachments, payload.forceSend);
+     },
+     [
+-      attachments,
+       blurOnSubmit,
+-      buildOutgoingAttachments,
++      draftKey,
++      getOutgoingAttachments,
++      getPendingImages,
+       runClientSlashCommand,
+       pluginClientSlashCommands,
+       runPluginClientSlashCommand,
+@@ -1909,12 +1991,19 @@ function ComposerContentImpl({
+   }, [addImages, pickImages]);
+ 
+   const handlePasteImage = useCallback(async () => {
++    const insertion = beginDraftImageInsertion();
+     try {
++      const image = await readClipboardImage(Clipboard);
++      if (!image) {
++        toastErrorRef.current(t("composer.errors.noClipboardImage"));
++        return;
++      }
++      if (insertion) {
++        await insertion.add([image]);
++        return;
++      }
+       const newImages = await pickAndPersistImages({
+-        pickImages: async () => {
+-          const image = await readClipboardImage(Clipboard);
+-          return image ? [image] : null;
+-        },
++        pickImages: async () => [image],
+         persister: composerImageAttachmentPersister,
+       });
+       if (newImages.length === 0) {
+@@ -1925,8 +2014,30 @@ function ComposerContentImpl({
+     } catch (error) {
+       console.error("[Composer] Failed to paste clipboard image:", error);
+       toastErrorRef.current(t("composer.errors.pasteImageFailed"));
++    } finally {
++      insertion?.cancel();
+     }
+-  }, [addImages, t]);
++  }, [addImages, beginDraftImageInsertion, t]);
++
++  const handlePasteInlineImages = useCallback(
++    (images: readonly ClipboardImageFile[], snapshot: ComposerInputSnapshot) => {
++      const insertion = beginDraftImageInsertion(snapshot);
++      if (!insertion) return;
++      void insertion
++        .add(
++          images.map(({ file, mimeType }) => ({
++            source: { kind: "blob", blob: file },
++            fileName: file.name,
++            mimeType,
++          })),
++        )
++        .catch((error) => {
++          console.error("[Composer] Failed to paste clipboard image:", error);
++          toastErrorRef.current(t("composer.errors.pasteImageFailed"));
++        });
++    },
++    [beginDraftImageInsertion, t],
++  );
+ 
+   const handleNativePasteImages = useCallback(
+     (files: readonly NativePastedFile[]) => {
+@@ -2017,6 +2128,11 @@ function ComposerContentImpl({
+ 
+   const handleRemoveAttachment = useCallback(
+     (index: number) => {
++      const target = selectedAttachments[index];
++      if (target?.kind === "image" && target.inlineOffset !== undefined && draftKey !== undefined) {
++        handleRemoveInlineImage(target.metadata.id);
++        return;
++      }
+       forgeAutoAttachRef.current?.markForgeAttachmentRemoved(selectedAttachments[index]);
+       const didRemoveWorkspaceAttachment = removeAttachment({
+         selectedAttachments,
+@@ -2029,7 +2145,13 @@ function ComposerContentImpl({
+         removeComposerAttachmentAtIndex({ attachments: prev, index, deleteAttachments }),
+       );
+     },
+-    [removeAttachment, selectedAttachments, setSelectedAttachments],
++    [
++      draftKey,
++      handleRemoveInlineImage,
++      removeAttachment,
++      selectedAttachments,
++      setSelectedAttachments,
++    ],
+   );
+ 
+   const handleOpenAttachment = useCallback(
+@@ -2122,7 +2244,8 @@ function ComposerContentImpl({
+ 
+   const handleQueue = useCallback(
+     (payload: MessagePayload) => {
+-      const outgoingAttachments = buildOutgoingAttachments(attachments);
++      if (getPendingImages().length > 0) return false;
++      const outgoingAttachments = getOutgoingAttachments(payload.text);
+       const clientSlashCommand = resolveClientSlashCommand({
+         text: payload.text,
+         hasAttachments: outgoingAttachments.length > 0,
+@@ -2136,11 +2259,13 @@ function ComposerContentImpl({
+         commands: pluginClientSlashCommands,
+       });
+       if (pluginSlashCommand && runPluginClientSlashCommand(pluginSlashCommand)) return;
++      if (draftKey !== undefined) pendingInlineImages.clear(draftKey);
+       queueMessage(payload.text, outgoingAttachments);
+     },
+     [
+-      attachments,
+-      buildOutgoingAttachments,
++      draftKey,
++      getOutgoingAttachments,
++      getPendingImages,
+       pluginClientSlashCommands,
+       queueMessage,
+       runClientSlashCommand,
+@@ -2492,9 +2617,11 @@ function ComposerContentImpl({
+         serverId,
+         selectedAttachments,
+         pendingFiles,
++        pendingImages,
+         isComposerLocked,
+         handleOpenAttachment,
+         handleRemoveAttachment,
++        handleRemoveInlineImage,
+         labels: {
+           openImage: t("composer.attachments.openImage"),
+           removeImage: t("composer.attachments.removeImage"),
+@@ -2508,10 +2635,12 @@ function ComposerContentImpl({
+     [
+       handleOpenAttachment,
+       handleRemoveAttachment,
++      handleRemoveInlineImage,
+       isComposerLocked,
+       serverId,
+       selectedAttachments,
+       pendingFiles,
++      pendingImages,
+       t,
+     ],
+   );
+@@ -2528,7 +2657,36 @@ function ComposerContentImpl({
+     [handleEditQueuedMessage, handleSendQueuedNow, queuedMessages, t],
+   );
+ 
+-  const composerEnhancement = useComposerEnhancement(serverId);
++  const inlineImages = useMemo<InlineImageWidgets | undefined>(() => {
++    if (!inlineImageEnabled) return;
++    const references: InlineImageReference[] = [];
++    for (const attachment of attachments) {
++      if (attachment.kind !== "image" || attachment.inlineOffset === undefined) continue;
++      const { id, fileName, byteSize } = attachment.metadata;
++      references.push({
++        id,
++        fileName: fileName || "image",
++        byteSize,
++        offset: attachment.inlineOffset,
++      });
++    }
++    references.push(
++      ...pendingImages.filter((pending) => !references.some(({ id }) => pending.id === id)),
++    );
++    return {
++      references,
++      onRemove: handleRemoveInlineImage,
++      removeLabel: t("composer.attachments.removeImage"),
++      disabled: isComposerLocked,
++    };
++  }, [
++    attachments,
++    handleRemoveInlineImage,
++    inlineImageEnabled,
++    isComposerLocked,
++    pendingImages,
++    t,
++  ]);
+   const autocompleteConfiguration = useMemo(
+     () => ({
+       setUserInput: replaceUserInput,
+@@ -2554,7 +2712,11 @@ function ComposerContentImpl({
+   );
+ 
+   const isSubmitLoadingVisible =
+-    isProcessing || isSubmitLoading || isUploadingFile || pendingNativeImagePastes > 0;
++    isProcessing ||
++    isSubmitLoading ||
++    isUploadingFile ||
++    pendingNativeImagePastes > 0 ||
++    pendingImages.length > 0;
+   const isSubmitDisabled =
+     isSubmitLoadingVisible || (waitForForgeAutoAttachOnSubmit && isForgeResolving);
+ 
+@@ -2651,6 +2813,8 @@ function ComposerContentImpl({
+                   attachmentMenuItems={attachmentMenuItems}
+                   onAttachButtonRef={handleAttachButtonRef}
+                   onAddImages={addImages}
++                  inlineImages={inlineImages}
++                  onPasteInlineImages={inlineImageEnabled ? handlePasteInlineImages : undefined}
+                   onPasteImages={handleNativePasteImages}
+                   client={client}
+                   isReadyForDictation={isDictationReady}
+diff --git a/packages/app/src/composer/input/enhanced-editor.types.ts b/packages/app/src/composer/input/enhanced-editor.types.ts
+index 93a4e4b..41f8446 100644
+--- a/packages/app/src/composer/input/enhanced-editor.types.ts
++++ b/packages/app/src/composer/input/enhanced-editor.types.ts
+@@ -1,6 +1,8 @@
+ import type { TextInputKeyPressEventData, TextInputSelectionChangeEventData } from "react-native";
+ import type { EditingTextInputProps } from "@/components/ui/text-input";
+ import type { AgentSlashCommand } from "@/agent-commands";
++import type { ComposerTextEdit } from "@/composer/attachments/inline-image-positions";
++import type { InlineImageReference } from "@/composer/attachments/pending-inline-images";
+ 
+ export interface ComposerInputKeyPressEvent {
+   nativeEvent: TextInputKeyPressEventData & {
+@@ -14,6 +16,13 @@ export interface ComposerInputKeyPressEvent {
+   preventDefault(): void;
+ }
+ 
++export interface InlineImageWidgets {
++  references: readonly InlineImageReference[];
++  onRemove: (id: string) => void;
++  removeLabel: string;
++  disabled: boolean;
++}
++
+ export interface EnhancedComposerEditorProps {
+   initialValue: string;
+   style: EditingTextInputProps["style"];
+@@ -22,7 +31,8 @@ export interface EnhancedComposerEditorProps {
+   accessibilityLabel: string;
+   editable: boolean;
+   skills: readonly AgentSlashCommand[];
+-  onChangeText(text: string): void;
++  inlineImages?: InlineImageWidgets;
++  onChangeText(text: string, edit?: ComposerTextEdit): void;
+   onFocus(): void;
+   onBlur(): void;
+   onKeyPress: ((event: ComposerInputKeyPressEvent) => void) | undefined;
+diff --git a/packages/app/src/composer/input/enhanced-editor.web.tsx b/packages/app/src/composer/input/enhanced-editor.web.tsx
+index 8637991..0361c47 100644
+--- a/packages/app/src/composer/input/enhanced-editor.web.tsx
++++ b/packages/app/src/composer/input/enhanced-editor.web.tsx
+@@ -7,6 +7,7 @@ import {
+   Prec,
+   StateEffect,
+   StateField,
++  type ChangeDesc,
+   type Transaction,
+ } from "@codemirror/state";
+ import { Decoration, EditorView, WidgetType, keymap, placeholder } from "@codemirror/view";
+@@ -14,6 +15,11 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+ import type { EditingTextInputHandle } from "@/components/ui/text-input";
+ import { findRecognizedSkillReferences } from "@/utils/agent-command-autocomplete";
+ import type { EnhancedComposerEditorProps } from "./enhanced-editor.types";
++import {
++  inlineImageWidgets,
++  inlineImageWidgetTheme,
++  setInlineImageWidgets,
++} from "./inline-image-widgets.web";
+ 
+ type SkillCatalog = EnhancedComposerEditorProps["skills"];
+ 
+@@ -156,13 +162,25 @@ export const EnhancedComposerEditor = forwardRef<
+   useLayoutEffect(() => {
+     if (!container.current) return;
+     let lastPublished = initialText.current;
++    let unpublishedChanges: ChangeDesc | undefined;
+     let composing = false;
+     let active = true;
+     function publish(view: EditorView) {
+       const text = view.state.doc.toString();
++      const changes = unpublishedChanges;
++      unpublishedChanges = undefined;
+       if (text !== lastPublished) {
++        const previousText = lastPublished;
+         lastPublished = text;
+-        latest.current.onChangeText(text);
++        latest.current.onChangeText(
++          text,
++          changes
++            ? {
++                previousText,
++                mapImageOffset: (offset) => changes.mapPos(Math.min(offset, changes.length), -1),
++              }
++            : undefined,
++        );
+       }
+     }
+     const view = new EditorView({
+@@ -176,6 +194,8 @@ export const EnhancedComposerEditor = forwardRef<
+           composerTheme,
+           EditorView.lineWrapping,
+           skillDecorations,
++          inlineImageWidgets,
++          inlineImageWidgetTheme,
+           settings.current.of([]),
+           Prec.high(
+             EditorView.domEventHandlers({
+@@ -212,9 +232,14 @@ export const EnhancedComposerEditor = forwardRef<
+           EditorView.updateListener.of((update) => {
+             if (update.transactions.some(isOwnerReplacement)) {
+               lastPublished = update.state.doc.toString();
++              unpublishedChanges = undefined;
+               return;
+             }
+-            if (update.docChanged && !composing) publish(update.view);
++            if (update.docChanged) {
++              unpublishedChanges =
++                unpublishedChanges?.composeDesc(update.changes) ?? update.changes;
++              if (!composing) publish(update.view);
++            }
+             if (update.docChanged || update.selectionSet) {
+               latest.current.onSelectionChange({
+                 nativeEvent: { selection: selectionOf(update.view) },
+@@ -235,6 +260,10 @@ export const EnhancedComposerEditor = forwardRef<
+   useLayoutEffect(() => {
+     editor.current?.dispatch({ effects: setSkills.of(props.skills) });
+   }, [props.skills]);
++  useLayoutEffect(() => {
++    editor.current?.dispatch({ effects: setInlineImageWidgets.of(props.inlineImages) });
++  }, [props.inlineImages]);
++  const hasInlineImages = Boolean(props.inlineImages?.references.length);
+   useLayoutEffect(() => {
+     const dataAttributes = {
+       role: "textbox",
+@@ -250,10 +279,10 @@ export const EnhancedComposerEditor = forwardRef<
+         EditorView.editable.of(props.editable),
+         EditorState.readOnly.of(!props.editable),
+         EditorView.contentAttributes.of(dataAttributes),
+-        placeholder(props.placeholder),
++        placeholder(hasInlineImages ? "" : props.placeholder),
+       ]),
+     });
+-  }, [props.accessibilityLabel, props.editable, props.placeholder]);
++  }, [hasInlineImages, props.accessibilityLabel, props.editable, props.placeholder]);
+ 
+   useImperativeHandle(
+     ref,
+diff --git a/packages/app/src/composer/input/inline-image-widgets.web.ts b/packages/app/src/composer/input/inline-image-widgets.web.ts
+new file mode 100644
+index 0000000..ded05e0
+--- /dev/null
++++ b/packages/app/src/composer/input/inline-image-widgets.web.ts
+@@ -0,0 +1,124 @@
++import { StateEffect, StateField } from "@codemirror/state";
++import { Decoration, EditorView, WidgetType } from "@codemirror/view";
++import type { InlineImageReference } from "@/composer/attachments/pending-inline-images";
++import { formatFileSize } from "@/utils/format-file-size";
++import type { InlineImageWidgets } from "./enhanced-editor.types";
++
++class ImageReferenceWidget extends WidgetType {
++  constructor(
++    private readonly image: InlineImageReference,
++    private readonly controls: InlineImageWidgets,
++  ) {
++    super();
++  }
++
++  eq(other: ImageReferenceWidget): boolean {
++    return (
++      this.image.id === other.image.id &&
++      this.image.fileName === other.image.fileName &&
++      this.image.byteSize === other.image.byteSize &&
++      this.controls.onRemove === other.controls.onRemove &&
++      this.controls.removeLabel === other.controls.removeLabel &&
++      this.controls.disabled === other.controls.disabled
++    );
++  }
++
++  toDOM(view: EditorView): HTMLElement {
++    const document = view.contentDOM.ownerDocument;
++    const chip = document.createElement("span");
++    chip.className = "cm-composer-image";
++    chip.dataset.testid = "composer-inline-image";
++
++    const label = document.createElement("span");
++    label.className = "cm-composer-image-label";
++    label.textContent =
++      this.image.byteSize == null
++        ? this.image.fileName
++        : `${this.image.fileName} · ${formatFileSize(this.image.byteSize)}`;
++    label.title = label.textContent;
++
++    const remove = document.createElement("button");
++    remove.type = "button";
++    remove.textContent = "×";
++    remove.disabled = this.controls.disabled;
++    remove.setAttribute("aria-label", `${this.controls.removeLabel}: ${this.image.fileName}`);
++    remove.addEventListener("mousedown", (event) => event.preventDefault());
++    remove.addEventListener("click", () => {
++      // A keyboard-activated button leaves the document when its image does.
++      if (document.activeElement === remove) view.focus();
++      this.controls.onRemove(this.image.id);
++    });
++    chip.append(label, remove);
++    return chip;
++  }
++}
++
++export const setInlineImageWidgets = StateEffect.define<InlineImageWidgets | undefined>();
++
++function decorateImages(input: InlineImageWidgets | undefined, length: number) {
++  if (!input) return Decoration.none;
++  return Decoration.set(
++    input.references.map((image) =>
++      Decoration.widget({ widget: new ImageReferenceWidget(image, input), side: -1 }).range(
++        Math.min(image.offset, length),
++      ),
++    ),
++    true,
++  );
++}
++
++export const inlineImageWidgets = StateField.define<{
++  input: InlineImageWidgets | undefined;
++  decorations: ReturnType<typeof decorateImages>;
++}>({
++  create: () => ({ input: undefined, decorations: Decoration.none }),
++  update(current, transaction) {
++    const update = transaction.effects.find((effect) => effect.is(setInlineImageWidgets));
++    if (update) {
++      return {
++        input: update.value,
++        decorations: decorateImages(update.value, transaction.newDoc.length),
++      };
++    }
++    if (!current.input || !transaction.docChanged) return current;
++    const input = {
++      ...current.input,
++      references: current.input.references.map((image) => ({
++        ...image,
++        offset: transaction.changes.mapPos(
++          Math.min(image.offset, transaction.startState.doc.length),
++          -1,
++        ),
++      })),
++    };
++    return { input, decorations: decorateImages(input, transaction.newDoc.length) };
++  },
++  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
++});
++
++export const inlineImageWidgetTheme = EditorView.theme({
++  ".cm-composer-image": {
++    display: "inline-flex",
++    alignItems: "center",
++    verticalAlign: "baseline",
++    maxWidth: "100%",
++    gap: "3px",
++    paddingInline: "4px",
++    borderRadius: "4px",
++    backgroundColor: "color-mix(in srgb, currentColor 11%, transparent)",
++  },
++  ".cm-composer-image-label": {
++    overflow: "hidden",
++    textOverflow: "ellipsis",
++    whiteSpace: "nowrap",
++  },
++  ".cm-composer-image button": {
++    border: "none",
++    background: "transparent",
++    color: "inherit",
++    font: "inherit",
++    lineHeight: "1",
++    padding: "1px 2px",
++    cursor: "pointer",
++  },
++});
+diff --git a/packages/app/src/composer/input/input.tsx b/packages/app/src/composer/input/input.tsx
+index 76f04e9..527ebb3 100644
+--- a/packages/app/src/composer/input/input.tsx
++++ b/packages/app/src/composer/input/input.tsx
+@@ -62,8 +62,10 @@ import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities
+ import {
+   collectImageFilesFromClipboardData,
+   filesToImageAttachments,
++  type ClipboardImageFile,
+ } from "@/utils/image-attachments-from-files";
+ import type { ComposerAttachment } from "@/attachments/types";
++import type { ComposerTextEdit } from "@/composer/attachments/inline-image-positions";
+ import type { ImageAttachment, MessagePayload, TextReplacement } from "@/composer/types";
+ import { focusWithRetries } from "@/utils/web-focus";
+ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+@@ -96,12 +98,17 @@ import {
+ } from "@/components/ui/text-input";
+ 
+ import { EnhancedComposerEditor } from "./enhanced-editor";
+-import type { ComposerInputKeyPressEvent } from "./enhanced-editor.types";
++import type {
++  ComposerInputKeyPressEvent,
++  EnhancedComposerEditorProps,
++  InlineImageWidgets,
++} from "./enhanced-editor.types";
+ import { ComposerSkillCatalog } from "./skill-catalog";
+ 
+ const EnhancedComposerTextInput = withUnistyles(EnhancedComposerEditor, (theme) => ({
+   placeholderTextColor: theme.colors.foregroundExtraMuted,
+ }));
++const NO_SKILLS: EnhancedComposerEditorProps["skills"] = [];
+ const ComposerTextInput = withUnistyles(EditingTextInput, (theme) => ({
+   placeholderTextColor: theme.colors.foregroundExtraMuted,
+ }));
+@@ -147,6 +154,11 @@ export interface ComposerInputSnapshot {
+   selection: { start: number; end: number };
+ }
+ 
++type OnPasteInlineImages = (
++  images: readonly ClipboardImageFile[],
++  input: ComposerInputSnapshot,
++) => void;
++
+ export interface ComposerKeyPressEvent {
+   key: string;
+   /** Shift, Alt, Ctrl, or Meta was held. */
+@@ -159,7 +171,7 @@ export interface MessageInputProps {
+   editingSession?: ComposerEditingSession;
+   submissionError?: React.ReactNode;
+   value: string;
+-  onChangeText: (text: string) => void;
++  onChangeText: (text: string, edit?: ComposerTextEdit) => void;
+   onSubmit: (payload: MessagePayload) => void;
+   /** When true, the submit button is enabled even without text or images (e.g. external attachment selected). */
+   hasExternalContent?: boolean;
+@@ -179,6 +191,8 @@ export interface MessageInputProps {
+   attachmentMenuItems: AttachmentMenuItem[];
+   onAttachButtonRef?: (node: View | null) => void;
+   onAddImages?: (images: ImageAttachment[]) => void;
++  onPasteInlineImages?: OnPasteInlineImages;
++  inlineImages?: InlineImageWidgets;
+   onPasteImages?: (files: readonly NativePastedFile[]) => void;
+   client: DaemonClient | null;
+   /** Dictation start gate from host runtime (socket connected + directory ready). */
+@@ -205,7 +219,7 @@ export interface MessageInputProps {
+   defaultSendBehavior: "interrupt" | "steer" | "queue";
+   sendShortcut: SendShortcut;
+   /** Callback for queue button when agent is running */
+-  onQueue?: (payload: MessagePayload) => void;
++  onQueue?: (payload: MessagePayload) => boolean | void;
+   /** Optional handler used when submit button is in loading state. */
+   onSubmitLoadingPress?: () => void;
+   /** Intercept key press events before default handling. Return true to prevent default. */
+@@ -519,6 +533,8 @@ interface PasteEffectArgs {
+   isDictating: boolean;
+   isRealtimeVoiceForCurrentAgent: boolean;
+   onAddImages: ((images: ImageAttachment[]) => void) | undefined;
++  onPasteInlineImages: OnPasteInlineImages | undefined;
++  getInputSnapshot: () => ComposerInputSnapshot;
+   inputRef: React.RefObject<ComposerTextInputHandle | null>;
+ }
+ 
+@@ -530,6 +546,8 @@ function usePasteEffect(args: PasteEffectArgs): void {
+     isDictating,
+     isRealtimeVoiceForCurrentAgent,
+     onAddImages,
++    onPasteInlineImages,
++    getInputSnapshot,
+     inputRef,
+   } = args;
+ 
+@@ -549,9 +567,14 @@ function usePasteEffect(args: PasteEffectArgs): void {
+         }
+         return;
+       }
+-      if (!isConnected || !onAddImages) return;
++      if (!isConnected || (!onAddImages && !onPasteInlineImages)) return;
+ 
+       event.preventDefault();
++      if (onPasteInlineImages) {
++        onPasteInlineImages(imageFiles, getInputSnapshot());
++        return;
++      }
++      if (!onAddImages) return;
+ 
+       void filesToImageAttachments(imageFiles)
+         .then((pastedAttachments) => {
+@@ -577,6 +600,8 @@ function usePasteEffect(args: PasteEffectArgs): void {
+     isDictating,
+     isRealtimeVoiceForCurrentAgent,
+     onAddImages,
++    onPasteInlineImages,
++    getInputSnapshot,
+     inputRef,
+   ]);
+ }
+@@ -694,7 +719,8 @@ interface ComposerTextSurfaceProps {
+   readOnlyTextStyle: React.ComponentProps<typeof Text>["style"];
+   placeholder: string;
+   accessibilityLabel: string;
+-  onChangeText: (text: string) => void;
++  onChangeText: (text: string, edit?: ComposerTextEdit) => void;
++  inlineImages?: InlineImageWidgets;
+   onFocus: () => void;
+   onBlur: () => void;
+   editable: boolean;
+@@ -727,9 +753,9 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
+     if (!isWeb) setMeasurementText(props.value);
+   }, [props.value, props.textReplacementKey]);
+   const handleTextChange = useCallback(
+-    (text: string) => {
++    (text: string, edit?: ComposerTextEdit) => {
+       if (!isWeb) setMeasurementText(text);
+-      onChangeText(text);
++      onChangeText(text, edit);
+     },
+     [onChangeText, setMeasurementText],
+   );
+@@ -785,11 +811,12 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
+           {`${measurementText}\u200b`}
+         </Text>
+       ) : null}
+-      {skills ? (
++      {skills || props.inlineImages ? (
+         <EnhancedComposerTextInput
+           ref={props.textInputRef}
+           initialValue={props.value}
+-          skills={skills}
++          skills={skills ?? NO_SKILLS}
++          inlineImages={props.inlineImages}
+           style={textInputStyle}
+           placeholder={props.placeholder}
+           accessibilityLabel={props.accessibilityLabel}
+@@ -1104,7 +1131,7 @@ interface QueueMessageContext {
+   value: string;
+   attachments: ComposerAttachment[];
+   cwd: string;
+-  onQueue: ((payload: MessagePayload) => void) | undefined;
++  onQueue: ((payload: MessagePayload) => boolean | void) | undefined;
+   replaceText: (text: string) => void;
+   onMinimizeHeight: () => void;
+   exitFullscreen: () => void;
+@@ -1115,7 +1142,7 @@ function queueMessageImpl(ctx: QueueMessageContext): void {
+   const trimmed = ctx.value.trim();
+   if (!trimmed && ctx.attachments.length === 0) return;
+   ctx.exitFullscreen();
+-  ctx.onQueue({ text: trimmed, attachments: ctx.attachments, cwd: ctx.cwd });
++  if (ctx.onQueue({ text: trimmed, attachments: ctx.attachments, cwd: ctx.cwd }) === false) return;
+   ctx.replaceText("");
+   ctx.onMinimizeHeight();
+ }
+@@ -1206,7 +1233,7 @@ function computeSendButtonState(input: SendButtonStateInput): SendButtonStateOut
+ 
+ interface ResolvedMessageInputProps {
+   value: string;
+-  onChangeText: (text: string) => void;
++  onChangeText: (text: string, edit?: ComposerTextEdit) => void;
+   onSubmit: (payload: MessagePayload) => void;
+   hasExternalContent: boolean;
+   allowEmptySubmit: boolean;
+@@ -1221,6 +1248,8 @@ interface ResolvedMessageInputProps {
+   attachmentMenuItems: AttachmentMenuItem[];
+   onAttachButtonRef: ((node: View | null) => void) | undefined;
+   onAddImages: ((images: ImageAttachment[]) => void) | undefined;
++  onPasteInlineImages: OnPasteInlineImages | undefined;
++  inlineImages: InlineImageWidgets | undefined;
+   onPasteImages: ((files: readonly NativePastedFile[]) => void) | undefined;
+   client: DaemonClient | null;
+   isReadyForDictation: boolean | undefined;
+@@ -1237,7 +1266,7 @@ interface ResolvedMessageInputProps {
+   isAgentRunning: boolean;
+   defaultSendBehavior: "interrupt" | "steer" | "queue";
+   sendShortcut: SendShortcut;
+-  onQueue: ((payload: MessagePayload) => void) | undefined;
++  onQueue: ((payload: MessagePayload) => boolean | void) | undefined;
+   onSubmitLoadingPress: (() => void) | undefined;
+   onKeyPressCallback: ((event: ComposerKeyPressEvent) => boolean) | undefined;
+   onSelectionChangeCallback: ((selection: { start: number; end: number }) => void) | undefined;
+@@ -1269,6 +1298,8 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
+     attachmentMenuItems: props.attachmentMenuItems,
+     onAttachButtonRef: props.onAttachButtonRef,
+     onAddImages: props.onAddImages,
++    onPasteInlineImages: props.onPasteInlineImages,
++    inlineImages: props.inlineImages,
+     onPasteImages: props.onPasteImages,
+     client: props.client,
+     isReadyForDictation: props.isReadyForDictation,
+@@ -1351,6 +1382,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
+       attachmentMenuItems,
+       onAttachButtonRef,
+       onAddImages,
++      onPasteInlineImages,
++      inlineImages,
+       onPasteImages,
+       client,
+       isReadyForDictation,
+@@ -1544,6 +1577,11 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
+       [editingSession, replaceText],
+     );
+ 
++    const getInputSnapshot = useCallback(
++      () => getComposerInputSnapshot(textInputRef.current, valueRef.current, selectionRef.current),
++      [],
++    );
++
+     useImperativeHandle(ref, () => ({
+       focus: () => {
+         textInputRef.current?.focus();
+@@ -1553,8 +1591,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
+         textInputRef.current?.blur();
+       },
+       getText: () => textInputRef.current?.getText() ?? valueRef.current,
+-      getInputSnapshot: () =>
+-        getComposerInputSnapshot(textInputRef.current, valueRef.current, selectionRef.current),
++      getInputSnapshot,
+       replaceText,
+       setSelection: (selection) => {
+         const text = textInputRef.current?.getText() ?? valueRef.current;
+@@ -1914,6 +1951,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
+       isDictating,
+       isRealtimeVoiceForCurrentAgent,
+       onAddImages,
++      onPasteInlineImages,
++      getInputSnapshot,
+     });
+ 
+     const handleSelectionChange = useCallback(
+@@ -2023,11 +2062,11 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
+     });
+ 
+     const handleInputChange = useCallback(
+-      (nextValue: string) => {
++      (nextValue: string, edit?: ComposerTextEdit) => {
+         updateComposerHeightForText?.(valueRef.current, nextValue);
+         valueRef.current = nextValue;
+         updateLiveTextPresence(nextValue);
+-        onChangeText(nextValue);
++        onChangeText(nextValue, edit);
+       },
+       [onChangeText, updateComposerHeightForText, updateLiveTextPresence],
+     );
+@@ -2224,6 +2263,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
+             placeholder={placeholder ?? t("composer.placeholders.fallback")}
+             accessibilityLabel={t(mode.accessibilityLabelKey)}
+             onChangeText={handleInputChange}
++            inlineImages={inlineImages}
+             onFocus={handleInputFocus}
+             onBlur={handleInputBlur}
+             editable={!isDictating && !isRealtimeVoiceForCurrentAgent && !disabled}
+@@ -2236,7 +2276,13 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
+             fullscreen={isFullscreen}
+             compact={isCompact}
+             onRenderedLinesChange={setRenderedLines}
+-            focusHintVisible={!isFullscreen && isWeb && !isInputFocused && !hasLiveText}
++            focusHintVisible={
++              !isFullscreen &&
++              isWeb &&
++              !isInputFocused &&
++              !hasLiveText &&
++              !inlineImages?.references.length
++            }
+             focusInputKeys={focusInputKeys}
+             focusHintLabel={t("composer.input.focusHint", {
+               shortcut: focusInputKeys ? formatShortcut(focusInputKeys[0], getShortcutOs()) : "",
+@@ -2254,6 +2300,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
+         t,
+         mode.accessibilityLabelKey,
+         handleInputChange,
++        inlineImages,
+         handleInputFocus,
+         handleInputBlur,
+         isDictating,
+diff --git a/packages/app/src/composer/input/state.ts b/packages/app/src/composer/input/state.ts
+index 2fe2969..b6e7e18 100644
+--- a/packages/app/src/composer/input/state.ts
++++ b/packages/app/src/composer/input/state.ts
+@@ -59,7 +59,7 @@ interface DictationTranscriptContext {
+   value: string;
+   defaultSendBehavior: SendBehavior;
+   isAgentRunning: boolean;
+-  onQueue: ((payload: MessagePayload) => void) | undefined;
++  onQueue: ((payload: MessagePayload) => boolean | void) | undefined;
+   onSubmit: (payload: MessagePayload) => void;
+   replaceText: (text: string) => void;
+   attachments: MessagePayload["attachments"];
+@@ -80,7 +80,8 @@ export function applyDictationTranscript(text: string, ctx: DictationTranscriptC
+   ctx.replaceText(nextValue);
+ 
+   if (ctx.defaultSendBehavior === "queue" && ctx.isAgentRunning && ctx.onQueue) {
+-    ctx.onQueue({ text: nextValue, attachments: ctx.attachments, cwd: ctx.cwd });
++    if (ctx.onQueue({ text: nextValue, attachments: ctx.attachments, cwd: ctx.cwd }) === false)
++      return;
+     ctx.replaceText("");
+     return;
+   }
+diff --git a/packages/app/src/composer/input/text-input.web.browser.test.tsx b/packages/app/src/composer/input/text-input.web.browser.test.tsx
+index 22ba177..ef49dda 100644
+--- a/packages/app/src/composer/input/text-input.web.browser.test.tsx
++++ b/packages/app/src/composer/input/text-input.web.browser.test.tsx
+@@ -1,6 +1,7 @@
+-import React, { act } from "react";
++import React, { act, useMemo, useState } from "react";
+ import { createRoot, type Root } from "react-dom/client";
+ import { afterEach, describe, expect, it } from "vitest";
++import { userEvent } from "vitest/browser";
+ import { EditingTextInput as ComposerTextInput } from "@/components/ui/text-input/text-input.web";
+ import type { EditingTextInputHandle as ComposerTextInputHandle } from "@/components/ui/text-input";
+ import { EnhancedComposerEditor } from "./enhanced-editor.web";
+@@ -242,6 +243,56 @@ describe("ComposerTextInput web IME composition", () => {
+ });
+ 
+ describe("Composer enhanced web input", () => {
++  it("displays a removable image at its draft position without changing the prompt", async () => {
++    const recorder = createTextRecorder();
++    const mounted = mountInput(recorder.onChangeText);
++    function Prompt() {
++      const [images, setImages] = useState([
++        { id: "one", offset: 5, fileName: "screen.png", byteSize: 67 },
++      ]);
++      const controls = useMemo(
++        () => ({
++          references: images,
++          onRemove: () => setImages([]),
++          removeLabel: "Remove image",
++          disabled: false,
++        }),
++        [images],
++      );
++      return (
++        <EnhancedComposerEditor
++          ref={mounted.inputRef}
++          initialValue="left right"
++          style={ENHANCED_INPUT_STYLE}
++          placeholder="Message agent"
++          accessibilityLabel="Message agent"
++          skills={[]}
++          inlineImages={controls}
++          editable
++          onChangeText={recorder.onChangeText}
++          onFocus={noop}
++          onBlur={noop}
++          onKeyPress={undefined}
++          onSelectionChange={noop}
++        />
++      );
++    }
++    act(() => mounted.root.render(<Prompt />));
++
++    const input = mounted.container.querySelector('[role="textbox"]');
++    expect(input?.textContent).toBe("left screen.png · 67 B×right");
++    expect(mounted.inputRef.current?.getText()).toBe("left right");
++    const remove = mounted.container.querySelector<HTMLButtonElement>(
++      'button[aria-label="Remove image: screen.png"]',
++    );
++    expect(remove).not.toBeNull();
++    remove?.focus();
++    await act(async () => userEvent.keyboard("{Enter}"));
++    expect(input?.textContent).toBe("left right");
++    expect(mounted.inputRef.current?.getText()).toBe("left right");
++    expect(recorder.changes).toEqual([]);
++  });
++
+   it("shows known skills in the draft while the editing handle reads the original prompt", () => {
+     const recorder = createTextRecorder();
+     const mounted = mountInput(recorder.onChangeText);
+diff --git a/packages/app/src/panels/agent-panel.tsx b/packages/app/src/panels/agent-panel.tsx
+index 129f5b7..970f7c8 100644
+--- a/packages/app/src/panels/agent-panel.tsx
++++ b/packages/app/src/panels/agent-panel.tsx
+@@ -1151,6 +1151,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
+   // Stabilize the agentInputDraft object identity so that memo(AgentComposerSection) can bail out
+   // when only toast state changes (which does not affect any draft field).
+   const {
++    draftKey: composerDraftKey,
+     textSource,
+     editText,
+     replaceText,
+@@ -1164,6 +1165,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
+   } = rawAgentInputDraft;
+   const agentInputDraft = useMemo(
+     (): AgentInputDraft => ({
++      draftKey: composerDraftKey,
+       textSource,
+       editText,
+       replaceText,
+@@ -1176,6 +1178,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
+       composerState,
+     }),
+     [
++      composerDraftKey,
+       textSource,
+       editText,
+       replaceText,
+@@ -1755,6 +1758,7 @@ function ActiveAgentComposer({
+         workspaceId={workspaceId}
+         blurOnSubmit={isNative}
+         isPaneFocused={isPaneFocused}
++        draftKey={agentInputDraft.draftKey}
+         textSource={agentInputDraft.textSource}
+         onChangeText={agentInputDraft.editText}
+         textReplacement={agentInputDraft.textReplacement}
+diff --git a/packages/app/src/screens/new-workspace-screen.tsx b/packages/app/src/screens/new-workspace-screen.tsx
+index ddcd19b..7e25f6b 100644
+--- a/packages/app/src/screens/new-workspace-screen.tsx
++++ b/packages/app/src/screens/new-workspace-screen.tsx
+@@ -1691,6 +1691,7 @@ export function NewWorkspaceScreen({
+       waitForForgeAutoAttachOnSubmit
+       submitBehavior="preserve-and-lock"
+       blurOnSubmit={true}
++      draftKey={chatDraft.draftKey}
+       textSource={chatDraft.textSource}
+       onChangeText={chatDraft.editText}
+       textReplacement={chatDraft.textReplacement}
+diff --git a/packages/app/src/stores/draft-store/index.ts b/packages/app/src/stores/draft-store/index.ts
+index c0085bb..b4596e1 100644
+--- a/packages/app/src/stores/draft-store/index.ts
++++ b/packages/app/src/stores/draft-store/index.ts
+@@ -39,6 +39,11 @@ import { createValidatedPersistStorage } from "@/storage/validated-persist-stora
+ import type { JsonValue } from "@getpaseo/protocol/agent-types";
+ import { applyMetadataPatch } from "@/composer/draft/metadata";
+ import { hasDraftContent } from "@/composer/draft/input-draft-core";
++import {
++  mapImageOffsetsForTextChange,
++  type ComposerTextEdit,
++} from "@/composer/attachments/inline-image-positions";
++import { pendingInlineImages } from "@/composer/attachments/pending-inline-images";
+ 
+ export type { DraftInput, DraftLifecycleState } from "./state";
+ 
+@@ -51,7 +56,7 @@ interface DraftStoreActions {
+     draftKey: string;
+     update: (current: DraftInput) => DraftInput;
+   }) => void;
+-  editDraftText: (input: { draftKey: string; text: string }) => void;
++  editDraftText: (input: { draftKey: string; text: string; edit?: ComposerTextEdit }) => void;
+   /**
+    * Sets the text on behalf of something other than the input, which then shows it. Use
+    * `editDraftText` for the input's own edits.
+@@ -61,6 +66,7 @@ interface DraftStoreActions {
+   clearDraftInput: (input: {
+     draftKey: string;
+     lifecycle?: Exclude<DraftLifecycleState, "active">;
++    preserveImageInsertions?: boolean;
+   }) => void;
+   /** Plugin metadata the draft will create its agent with; see `composer/draft/metadata`. */
+   patchDraftMetadata: (input: { draftKey: string; patch: Record<string, JsonValue> }) => void;
+@@ -346,15 +352,32 @@ export const useDraftStore = create<DraftStore>()(
+       updateDraftInput: ({ draftKey, update }) => {
+         const next = update(get().getDraftInput(draftKey) ?? { text: "", attachments: [] });
+         if (hasDraftContent(next)) get().saveDraftInput({ draftKey, draft: next });
+-        else get().clearDraftInput({ draftKey, lifecycle: "abandoned" });
++        // An empty draft can still have a paste preparing.
++        else
++          get().clearDraftInput({
++            draftKey,
++            lifecycle: "abandoned",
++            preserveImageInsertions: true,
++          });
+       },
+ 
+-      editDraftText: ({ draftKey, text }) => {
++      editDraftText: ({ draftKey, text, edit }) => {
++        const record = get().drafts[draftKey];
++        const previousText = record?.lifecycle === "active" ? record.input.text : "";
++        const exactMap = edit?.previousText === previousText ? edit.mapImageOffset : undefined;
++        const mapOffset =
++          exactMap ??
++          (pendingInlineImages.hasInsertion(draftKey)
++            ? mapImageOffsetsForTextChange(previousText, text)
++            : undefined);
+         set((state) => {
+           const previous = state.drafts[draftKey];
+-          const next = editDraftRecordText(previous, text, Date.now());
++          const next = editDraftRecordText(previous, text, Date.now(), mapOffset);
+           return next === previous ? state : { drafts: { ...state.drafts, [draftKey]: next } };
+         });
++        if (mapOffset && pendingInlineImages.hasInsertion(draftKey)) {
++          pendingInlineImages.mapOffsets(draftKey, mapOffset);
++        }
+       },
+ 
+       replaceDraftText: ({ draftKey, text }) => {
+@@ -368,6 +391,7 @@ export const useDraftStore = create<DraftStore>()(
+       },
+ 
+       markDraftLifecycle: ({ draftKey, lifecycle }) => {
++        if (lifecycle !== "active") pendingInlineImages.clear(draftKey);
+         set((state) => {
+           const existing = state.drafts[draftKey];
+           if (!existing || existing.lifecycle === lifecycle) {
+@@ -388,7 +412,8 @@ export const useDraftStore = create<DraftStore>()(
+         scheduleAttachmentGc();
+       },
+ 
+-      clearDraftInput: ({ draftKey, lifecycle }) => {
++      clearDraftInput: ({ draftKey, lifecycle, preserveImageInsertions }) => {
++        if (!preserveImageInsertions) pendingInlineImages.clear(draftKey);
+         set((state) => {
+           const existing = state.drafts[draftKey];
+           if (!existing) {
+diff --git a/packages/app/src/stores/draft-store/state.test.ts b/packages/app/src/stores/draft-store/state.test.ts
+index f157a89..2f396ac 100644
+--- a/packages/app/src/stores/draft-store/state.test.ts
++++ b/packages/app/src/stores/draft-store/state.test.ts
+@@ -8,6 +8,28 @@ import {
+ } from "./state";
+ 
+ describe("draft-store lifecycle", () => {
++  it("moves an image reference with the surrounding draft text", () => {
++    const attachment = {
++      kind: "image" as const,
++      inlineOffset: 4,
++      metadata: {
++        id: "att-1",
++        mimeType: "image/png",
++        storageType: "desktop-file" as const,
++        storageKey: "att-1.png",
++        createdAt: 1,
++      },
++    };
++    const draft: DraftRecord = {
++      input: { text: "one two", attachments: [attachment] },
++      lifecycle: "active",
++      updatedAt: 1,
++      version: 1,
++    };
++    const edited = editDraftRecordText(draft, "another one two", 2);
++    expect(toDraftInputIfReady(edited)?.attachments).toEqual([{ ...attachment, inlineOffset: 12 }]);
++  });
++
+   it("edits text without invalidating attachment subscribers", () => {
+     const draft: DraftRecord = {
+       input: {
+diff --git a/packages/app/src/stores/draft-store/state.ts b/packages/app/src/stores/draft-store/state.ts
+index 4d88e50..95d59e3 100644
+--- a/packages/app/src/stores/draft-store/state.ts
++++ b/packages/app/src/stores/draft-store/state.ts
+@@ -4,6 +4,11 @@ import {
+   type UserComposerAttachment,
+ } from "@/attachments/types";
+ import { PluginResourceComposerAttachmentSchema } from "@/plugins/attachments";
++import {
++  mapImageOffsetsForTextChange,
++  mapInlineImageAttachments,
++  type MapImageOffset,
++} from "@/composer/attachments/inline-image-positions";
+ import { z } from "zod";
+ 
+ export const DRAFT_STORE_VERSION = 5;
+@@ -36,9 +41,16 @@ export function editDraftRecordText(
+   record: DraftRecord | undefined,
+   text: string,
+   now: number,
++  mapOffset?: MapImageOffset,
+ ): DraftRecord {
+   if (record?.lifecycle === "active" && record.input.text === text) return record;
+-  const attachments = record?.lifecycle === "active" ? record.input.attachments : [];
++  let map = mapOffset;
++  const attachments =
++    record?.lifecycle === "active"
++      ? mapInlineImageAttachments(record.input.attachments, (offset) =>
++          (map ??= mapImageOffsetsForTextChange(record.input.text, text))(offset),
++        )
++      : [];
+   return {
+     input: { text, attachments },
+     lifecycle: text.length > 0 || attachments.length > 0 ? "active" : "abandoned",
+@@ -94,7 +106,11 @@ const ChangeRequestItemSchema = z.strictObject({
+ export const UserComposerAttachmentSchema: z.ZodType<UserComposerAttachment> = z.discriminatedUnion(
+   "kind",
+   [
+-    z.strictObject({ kind: z.literal("image"), metadata: AttachmentMetadataSchema }),
++    z.strictObject({
++      kind: z.literal("image"),
++      metadata: AttachmentMetadataSchema,
++      inlineOffset: z.number().int().nonnegative().optional(),
++    }),
+     z.strictObject({ kind: z.literal("file"), attachment: UploadedFileSchema }),
+     z.strictObject({
+       kind: z.literal("workspace_file"),
+@@ -171,6 +187,7 @@ export function normalizeComposerAttachment(
+     return {
+       kind: "image",
+       metadata: normalizeAttachmentMetadata(attachment.metadata),
++      ...(attachment.inlineOffset === undefined ? {} : { inlineOffset: attachment.inlineOffset }),
+     };
+   }
+   if (attachment.kind === "workspace_file") {

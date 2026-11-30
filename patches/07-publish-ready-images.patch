@@ -1,0 +1,213 @@
+diff --git a/packages/app/src/composer/attachments/inline-image-intake.ts b/packages/app/src/composer/attachments/inline-image-intake.ts
+index cadb9c7..e72d5ed 100644
+--- a/packages/app/src/composer/attachments/inline-image-intake.ts
++++ b/packages/app/src/composer/attachments/inline-image-intake.ts
+@@ -36,12 +36,12 @@ export function beginInlineImageInsertion(
+       const release = pending.map(({ id }) => retainAttachmentForGarbageCollection(id));
+       try {
+         await insertion.add(pending, {
+-          commit: (key, metadata, inlineOffset) => {
++          commit: (key, insert) => {
+             useDraftStore.getState().updateDraftInput({
+               draftKey: key,
+               update: (draft) => ({
+                 ...draft,
+-                attachments: [...draft.attachments, { kind: "image", metadata, inlineOffset }],
++                attachments: insert(draft.attachments),
+               }),
+             });
+           },
+diff --git a/packages/app/src/composer/attachments/pending-inline-images.test.ts b/packages/app/src/composer/attachments/pending-inline-images.test.ts
+index b69f0e8..6c81d84 100644
+--- a/packages/app/src/composer/attachments/pending-inline-images.test.ts
++++ b/packages/app/src/composer/attachments/pending-inline-images.test.ts
+@@ -1,10 +1,10 @@
+ import { expect, it } from "vitest";
+-import type { AttachmentMetadata } from "@/attachments/types";
++import type { AttachmentMetadata, UserComposerAttachment } from "@/attachments/types";
+ import { PendingInlineImages } from "./pending-inline-images";
+ 
+-it("commits a batch in selection order when its second image finishes first", async () => {
++it("keeps the ready attachments in selection order when the second image finishes first", async () => {
+   const images = new PendingInlineImages();
+-  const committed: string[] = [];
++  let attachments: UserComposerAttachment[] = [];
+   const first = Promise.withResolvers<AttachmentMetadata>();
+   const second = Promise.withResolvers<AttachmentMetadata>();
+   const saved = {
+@@ -21,21 +21,29 @@ it("commits a batch in selection order when its second image finishes first", as
+       { id: "second", fileName: "second.png", persist: () => second.promise },
+     ],
+     {
+-      commit: (_draftKey, attachment) => committed.push(attachment.id),
++      commit: (_draftKey, insert) => {
++        attachments = insert(attachments);
++      },
+       discard: async () => {},
+     },
+   );
+   second.resolve({ ...saved, id: "second" });
+   await second.promise;
++  expect(attachments).toEqual([
++    { kind: "image", metadata: { ...saved, id: "second" }, inlineOffset: 0 },
++  ]);
+   first.resolve({ ...saved, id: "first" });
+   await settled;
+ 
+-  expect(committed).toEqual(["first", "second"]);
++  expect(attachments).toEqual([
++    { kind: "image", metadata: { ...saved, id: "first" }, inlineOffset: 0 },
++    { kind: "image", metadata: { ...saved, id: "second" }, inlineOffset: 0 },
++  ]);
+ });
+ 
+ it("keeps each paste with the draft and position where it began, unless removed", async () => {
+   const images = new PendingInlineImages();
+-  const committed: { draftKey: string; id: string; offset: number }[] = [];
++  const committed = new Map<string, UserComposerAttachment[]>();
+   const discarded: string[] = [];
+   const saved = {
+     mimeType: "image/png",
+@@ -55,8 +63,9 @@ it("keeps each paste with the draft and position where it began, unless removed"
+       { id: "second", fileName: "same.png", byteSize: 67, persist: () => second.promise },
+     ],
+     {
+-      commit: (draftKey, attachment, offset) =>
+-        committed.push({ draftKey, id: attachment.id, offset }),
++      commit: (draftKey, insert) => {
++        committed.set(draftKey, insert(committed.get(draftKey) ?? []));
++      },
+       discard: async (attachment) => {
+         discarded.push(attachment.id);
+       },
+@@ -71,7 +80,54 @@ it("keeps each paste with the draft and position where it began, unless removed"
+   second.resolve({ ...saved, id: "second" });
+   await settled;
+ 
+-  expect(committed).toEqual([{ draftKey: "draft-a", id: "second", offset: 7 }]);
++  expect([...committed]).toEqual([
++    ["draft-a", [{ kind: "image", metadata: { ...saved, id: "second" }, inlineOffset: 7 }]],
++  ]);
+   expect(discarded).toEqual(["first"]);
+   expect(images.get("draft-a")).toEqual([]);
+ });
++
++it("makes a ready image sendable before its removed sibling finishes writing", async () => {
++  const images = new PendingInlineImages();
++  let attachments: UserComposerAttachment[] = [];
++  const discarded: string[] = [];
++  const slow = Promise.withResolvers<AttachmentMetadata>();
++  const fast = Promise.withResolvers<AttachmentMetadata>();
++  const saved = {
++    mimeType: "image/png",
++    fileName: "selected.png",
++    storageType: "desktop-file",
++    storageKey: "selected.png",
++    createdAt: 1,
++  } as const;
++  const settled = images.begin("draft", 0).add(
++    [
++      { id: "slow", fileName: "slow.png", persist: () => slow.promise },
++      { id: "fast", fileName: "fast.png", persist: () => fast.promise },
++    ],
++    {
++      commit: (_draftKey, insert) => {
++        attachments = insert(attachments);
++      },
++      discard: async (attachment) => {
++        discarded.push(attachment.id);
++      },
++    },
++  );
++  images.remove("draft", "slow");
++  fast.resolve({ ...saved, id: "fast" });
++  await fast.promise;
++  try {
++    expect(attachments).toEqual([
++      { kind: "image", metadata: { ...saved, id: "fast" }, inlineOffset: 0 },
++    ]);
++    expect(images.get("draft")).toEqual([]);
++  } finally {
++    slow.resolve({ ...saved, id: "slow" });
++    await settled;
++  }
++  expect(attachments).toEqual([
++    { kind: "image", metadata: { ...saved, id: "fast" }, inlineOffset: 0 },
++  ]);
++  expect(discarded).toEqual(["slow"]);
++});
+diff --git a/packages/app/src/composer/attachments/pending-inline-images.ts b/packages/app/src/composer/attachments/pending-inline-images.ts
+index ca2fc5a..5bbb856 100644
+--- a/packages/app/src/composer/attachments/pending-inline-images.ts
++++ b/packages/app/src/composer/attachments/pending-inline-images.ts
+@@ -1,4 +1,4 @@
+-import type { AttachmentMetadata } from "@/attachments/types";
++import type { AttachmentMetadata, UserComposerAttachment } from "@/attachments/types";
+ import type { MapImageOffset } from "./inline-image-positions";
+ 
+ export interface InlineImageReference {
+@@ -16,13 +16,30 @@ interface ImageToPrepare extends Omit<PendingInlineImage, "offset"> {
+   persist: () => Promise<AttachmentMetadata>;
+ }
+ 
++type InsertImage = (attachments: UserComposerAttachment[]) => UserComposerAttachment[];
++
+ interface ImageDestination {
+-  commit: (draftKey: string, attachment: AttachmentMetadata, offset: number) => void;
++  commit: (draftKey: string, insert: InsertImage) => void;
+   discard: (attachment: AttachmentMetadata) => Promise<void>;
+ }
+ 
+ const NO_IMAGES: readonly PendingInlineImage[] = [];
+ 
++function insertBeforeLaterImages(
++  image: UserComposerAttachment,
++  laterIds: readonly string[],
++): InsertImage {
++  const later = new Set(laterIds);
++  return (attachments) => {
++    const before = attachments.findIndex(
++      (attachment) => attachment.kind === "image" && later.has(attachment.metadata.id),
++    );
++    const next = [...attachments];
++    next.splice(before === -1 ? next.length : before, 0, image);
++    return next;
++  };
++}
++
+ export class PendingInlineImages {
+   private readonly pending = new Map<string, readonly PendingInlineImage[]>();
+   private readonly anchors = new Map<string, Set<{ offset: number }>>();
+@@ -68,17 +85,24 @@ export class PendingInlineImages {
+             offset: anchor.offset,
+           })),
+         ]);
+-        const prepared = await Promise.allSettled(images.map(async ({ persist }) => persist()));
+-        // The original attachment intake appends each batch in the order it was supplied.
++        const batchIds = images.map(({ id }) => id);
+         const results = await Promise.allSettled(
+-          images.map(async ({ id }, index) => {
++          images.map(async ({ id, persist }, index) => {
+             try {
+-              const result = prepared[index];
+-              if (result.status === "rejected") throw result.reason;
+-              const metadata = result.value;
++              const metadata = await persist();
+               const reservation = this.get(draftKey).find((image) => image.id === id);
+-              if (reservation) destination.commit(draftKey, metadata, reservation.offset);
+-              else await destination.discard(metadata);
++              if (!reservation) {
++                await destination.discard(metadata);
++                return;
++              }
++              const image: UserComposerAttachment = {
++                kind: "image",
++                metadata,
++                inlineOffset: reservation.offset,
++              };
++              // Publish ready images independently while keeping each batch in source order.
++              const insert = insertBeforeLaterImages(image, batchIds.slice(index + 1));
++              destination.commit(draftKey, insert);
+             } finally {
+               this.remove(draftKey, id);
+             }

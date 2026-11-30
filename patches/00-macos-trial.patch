@@ -1,0 +1,413 @@
+diff --git a/packages/desktop/bin/paseo b/packages/desktop/bin/paseo
+index 957280d..7ae6798 100755
+--- a/packages/desktop/bin/paseo
++++ b/packages/desktop/bin/paseo
+@@ -21,14 +21,14 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)
+ RESOURCES_DIR=$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)
+ 
+ MACOS_DIR="${RESOURCES_DIR}/../MacOS"
+-MACOS_HELPER_EXECUTABLE="${RESOURCES_DIR}/../Frameworks/Paseo Helper.app/Contents/MacOS/Paseo Helper"
++MACOS_HELPER_EXECUTABLE="${RESOURCES_DIR}/../Frameworks/Paseo Composer Trial Helper.app/Contents/MacOS/Paseo Composer Trial Helper"
+ 
+ # macOS CLI invocations must enter Electron through the agent Helper. Launching
+ # the main APPL executable here makes later daemon supervision inherit app UI
+ # lifecycle behavior.
+ if [ -d "${MACOS_DIR}" ]; then
+   if [ ! -x "${MACOS_HELPER_EXECUTABLE}" ]; then
+-    echo "Bundled Paseo Helper executable not found at ${MACOS_HELPER_EXECUTABLE}" >&2
++    echo "Bundled Paseo Composer Trial Helper executable not found at ${MACOS_HELPER_EXECUTABLE}" >&2
+     exit 1
+   fi
+   APP_EXECUTABLE="${MACOS_HELPER_EXECUTABLE}"
+@@ -44,4 +44,5 @@ fi
+ RUNNER_PATH="${RESOURCES_DIR}/app.asar.unpacked/dist/daemon/node-entrypoint-runner.js"
+ CLI_ENTRYPOINT="${RESOURCES_DIR}/app.asar/node_modules/@getpaseo/cli/dist/index.js"
+ 
+-exec env ELECTRON_RUN_AS_NODE=1 PASEO_NODE_ENV=production PASEO_CLI="${SCRIPT_PATH}" "${APP_EXECUTABLE}" --disable-warning=DEP0040 "${RUNNER_PATH}" node-script "${CLI_ENTRYPOINT}" "$@"
++TRIAL_HOME="${HOME}/Library/Application Support/Paseo Composer Trial/paseo-home"
++exec env -u PASEO_HOST PASEO_HOME="${TRIAL_HOME}" PASEO_LISTEN=127.0.0.1:0 PASEO_RELAY_ENABLED=false ELECTRON_RUN_AS_NODE=1 PASEO_NODE_ENV=production PASEO_CLI="${SCRIPT_PATH}" "${APP_EXECUTABLE}" --disable-warning=DEP0040 "${RUNNER_PATH}" node-script "${CLI_ENTRYPOINT}" "$@"
+diff --git a/packages/desktop/electron-builder.yml b/packages/desktop/electron-builder.yml
+index 8634d1f..7d55da7 100644
+--- a/packages/desktop/electron-builder.yml
++++ b/packages/desktop/electron-builder.yml
+@@ -1,13 +1,8 @@
+ npmRebuild: false
+-appId: sh.paseo.desktop
+-productName: Paseo
+-executableName: Paseo
+-protocols:
+-  - name: Paseo agent link
+-    schemes:
+-      - paseo
++appId: dev.lc86.paseo.composer-trial
++productName: Paseo Composer Trial
++executableName: Paseo Composer Trial
+ afterPack: ./scripts/after-pack.js
+-afterSign: ./scripts/after-sign.js
+ directories:
+   output: release
+ files:
+@@ -35,20 +30,17 @@ extraResources:
+     to: app-dist
+   - from: assets/editor-targets
+     to: editor-target-icons
+-publish:
+-  provider: github
+-  owner: getpaseo
+-  repo: paseo
+ mac:
+   artifactName: "Paseo-${version}-${arch}.${ext}"
+   minimumSystemVersion: "13.0.0"
+   category: public.app-category.developer-tools
+   icon: assets/icon.icns
+-  hardenedRuntime: true
+-  notarize: true
+-  entitlements: build/entitlements.mac.plist
+-  entitlementsInherit: build/entitlements.mac.inherit.plist
++  identity: "-"
++  hardenedRuntime: false
++  notarize: false
+   extraResources:
++    - from: ../../composer-enhancement-plugin
++      to: composer-enhancement-plugin
+     - from: bin/paseo
+       to: bin/paseo
+     - from: assets/icon.png
+diff --git a/packages/desktop/scripts/after-pack.js b/packages/desktop/scripts/after-pack.js
+index 9826a6a..d33a406 100644
+--- a/packages/desktop/scripts/after-pack.js
++++ b/packages/desktop/scripts/after-pack.js
+@@ -5,8 +5,6 @@ const { smokePackagedDesktopApp } = require("../e2e/packaged-app-smoke.js");
+ 
+ const { installLinuxLauncher } = require("./linux-sandbox");
+ 
+-const EXECUTABLE_NAME = "Paseo";
+-
+ // electron-builder arch enum → Node.js arch string
+ const ARCH_MAP = { 0: "ia32", 1: "x64", 2: "armv7l", 3: "arm64", 4: "universal" };
+ 
+@@ -78,7 +76,7 @@ function pruneSharpLibvips(nodeModules, platform, arch) {
+ function pruneNativeModules(appOutDir, platform, arch) {
+   const resourcesDir =
+     platform === "darwin"
+-      ? path.join(appOutDir, `${EXECUTABLE_NAME}.app`, "Contents", "Resources")
++      ? path.join(appOutDir, "Paseo Composer Trial.app", "Contents", "Resources")
+       : path.join(appOutDir, "resources");
+ 
+   const nodeModules = path.join(resourcesDir, "app.asar.unpacked", "node_modules");
+diff --git a/packages/desktop/src/daemon/daemon-manager.ts b/packages/desktop/src/daemon/daemon-manager.ts
+index 53bada4..d5041d9 100644
+--- a/packages/desktop/src/daemon/daemon-manager.ts
++++ b/packages/desktop/src/daemon/daemon-manager.ts
+@@ -26,12 +26,7 @@ import {
+   type AppUpdateCheckIntent,
+   type AppReleaseChannel,
+ } from "../features/auto-updater.js";
+-import {
+-  getBundledCliShimPath,
+-  getCliInstallStatus,
+-  installCli,
+-  uninstallCli,
+-} from "../integrations/cli-install/index.js";
++import { getBundledCliShimPath } from "../integrations/cli-install/index.js";
+ import {
+   openLocalTransportSession,
+   sendLocalTransportMessage,
+@@ -569,9 +564,11 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
+       );
+     },
+     get_local_daemon_version: () => getLocalDaemonVersion(),
+-    install_cli: () => installCli(),
+-    uninstall_cli: () => uninstallCli(),
+-    get_cli_install_status: () => getCliInstallStatus(),
++    install_cli: () => {
++      throw new Error("Use the CLI bundled inside Paseo Composer Trial.");
++    },
++    uninstall_cli: () => ({ installed: false }),
++    get_cli_install_status: () => ({ installed: false }),
+     read_legacy_skill_selection: () => readLegacySkillSelection(),
+     delete_legacy_skill_selection: () => deleteLegacySkillSelection(),
+   };
+diff --git a/packages/desktop/src/daemon/desktop-packaging.test.ts b/packages/desktop/src/daemon/desktop-packaging.test.ts
+index f38e679..50ee077 100644
+--- a/packages/desktop/src/daemon/desktop-packaging.test.ts
++++ b/packages/desktop/src/daemon/desktop-packaging.test.ts
+@@ -8,12 +8,13 @@ import {
+   rmSync,
+   writeFileSync,
+ } from "node:fs";
+-import { tmpdir } from "node:os";
++import { homedir, tmpdir } from "node:os";
+ import { dirname, join } from "node:path";
+ import { fileURLToPath } from "node:url";
+ import { describe, expect, it } from "vitest";
+ 
+ const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
++const appName = "Paseo Composer Trial";
+ 
+ function writeExecutable(filePath: string, contents: string): void {
+   writeFileSync(filePath, contents, "utf8");
+@@ -25,18 +26,18 @@ function createFakeMacBundle(options: { includeHelper: boolean }): {
+   shimPath: string;
+ } {
+   const root = mkdtempSync(join(tmpdir(), "paseo-cli-shim-test-"));
+-  const appPath = join(root, "Paseo.app");
++  const appPath = join(root, `${appName}.app`);
+   const contentsPath = join(appPath, "Contents");
+   const resourcesPath = join(contentsPath, "Resources");
+   const shimPath = join(resourcesPath, "bin", "paseo");
+-  const mainPath = join(contentsPath, "MacOS", "Paseo");
++  const mainPath = join(contentsPath, "MacOS", appName);
+   const helperPath = join(
+     contentsPath,
+     "Frameworks",
+-    "Paseo Helper.app",
++    `${appName} Helper.app`,
+     "Contents",
+     "MacOS",
+-    "Paseo Helper",
++    `${appName} Helper`,
+   );
+ 
+   mkdirSync(dirname(shimPath), { recursive: true });
+@@ -53,6 +54,7 @@ function createFakeMacBundle(options: { includeHelper: boolean }): {
+       [
+         "#!/bin/sh",
+         'printf "helper env=%s/%s cli=%s\\n" "$ELECTRON_RUN_AS_NODE" "$PASEO_NODE_ENV" "$PASEO_CLI"',
++        'printf "home=%s host=%s\\n" "$PASEO_HOME" "$PASEO_HOST"',
+         'printf "args=%s\\n" "$*"',
+         "",
+       ].join("\n"),
+@@ -119,11 +121,12 @@ describe("desktop packaging", () => {
+     expect(runtimeTrace).toContain('"packages/server/dist/server/skills/**"');
+   });
+ 
+-  it("registers Paseo agent links with the operating system", () => {
++  it("packages the trial under a separate application identity", () => {
+     const config = readFileSync(join(packageRoot, "electron-builder.yml"), "utf8");
+ 
+-    expect(config).toContain("name: Paseo agent link");
+-    expect(config).toContain("- paseo");
++    expect(config).toContain("appId: dev.lc86.paseo.composer-trial");
++    expect(config).toContain(`productName: ${appName}`);
++    expect(config).not.toMatch(/^protocols:/m);
+   });
+ 
+   // electron-builder packs production dependencies declared in package.json into
+@@ -148,10 +151,15 @@ describe("desktop packaging", () => {
+ 
+     const bundle = createFakeMacBundle({ includeHelper: true });
+     try {
+-      const result = spawnSync(bundle.shimPath, ["--version"], { encoding: "utf8" });
++      const result = spawnSync(bundle.shimPath, ["--version"], {
++        encoding: "utf8",
++        env: { ...process.env, PASEO_HOME: bundle.root, PASEO_HOST: "127.0.0.1:1" },
++      });
+ 
+       expect(result.status).toBe(0);
+       expect(result.stdout).toContain(`helper env=1/production cli=${bundle.shimPath}`);
++      const trialHome = join(homedir(), "Library/Application Support", appName, "paseo-home");
++      expect(result.stdout).toContain(`home=${trialHome} host=\n`);
+       expect(result.stdout).toContain("node-entrypoint-runner.js");
+       expect(result.stdout).toContain("node-script");
+       expect(result.stdout).toContain("@getpaseo/cli/dist/index.js");
+@@ -170,7 +178,7 @@ describe("desktop packaging", () => {
+       const result = spawnSync(bundle.shimPath, ["--version"], { encoding: "utf8" });
+ 
+       expect(result.status).toBe(1);
+-      expect(result.stderr).toContain("Bundled Paseo Helper executable not found");
++      expect(result.stderr).toContain(`Bundled ${appName} Helper executable not found`);
+       expect(result.stdout).not.toContain("main-executable");
+     } finally {
+       rmSync(bundle.root, { recursive: true, force: true });
+diff --git a/packages/desktop/src/features/auto-updater.ts b/packages/desktop/src/features/auto-updater.ts
+index fb949b9..be22210 100644
+--- a/packages/desktop/src/features/auto-updater.ts
++++ b/packages/desktop/src/features/auto-updater.ts
+@@ -392,7 +392,7 @@ const appUpdatePacing = createAppUpdatePacing({
+ 
+ const appUpdateService = createAppUpdateService({
+   runtime: new ElectronAppUpdateRuntime(),
+-  isPackaged: () => app.isPackaged,
++  isPackaged: () => false, // The locally built trial has no update channel.
+   now: () => Date.now(),
+   bucket: async (version) => rolloutBucket(await getStagingUserId(), version),
+   pacing: appUpdatePacing,
+diff --git a/packages/desktop/src/main.ts b/packages/desktop/src/main.ts
+index 5693cf8..6a85942 100644
+--- a/packages/desktop/src/main.ts
++++ b/packages/desktop/src/main.ts
+@@ -5,7 +5,6 @@ process.emitWarning = (() => {}) as typeof process.emitWarning;
+ 
+ import log from "electron-log/main";
+ log.transports.console.level = "info";
+-log.initialize({ spyRendererConsole: true });
+ 
+ import { inheritLoginShellEnv } from "./login-shell-env.js";
+ 
+@@ -13,8 +12,7 @@ import path from "node:path";
+ import { randomBytes, randomUUID } from "node:crypto";
+ import { hostname } from "node:os";
+ import { pathToFileURL } from "node:url";
+-import { existsSync } from "node:fs";
+-import { execFileSync } from "node:child_process";
++import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+ import {
+   app,
+   autoUpdater as electronAutoUpdater,
+@@ -112,7 +110,6 @@ import {
+ import { runDesktopStartup } from "./desktop-startup.js";
+ import { registerBrowserAutomationIpc } from "./features/browser-automation/ipc.js";
+ import { BrowserKeyboard } from "./features/browser-keyboard/index.js";
+-import { installAppUpdateOnQuit, startAppUpdatePacing } from "./features/auto-updater.js";
+ import {
+   buildAgentDeepLinkRoute,
+   parseAgentDeepLink,
+@@ -124,7 +121,7 @@ const DEV_SERVER_URL = process.env.EXPO_DEV_URL ?? "http://localhost:8081";
+ const APP_SCHEME = "paseo";
+ const PASEO_DEBUG = process.env.PASEO_DEBUG === "1";
+ const DISABLE_SINGLE_INSTANCE_LOCK = process.env.PASEO_DISABLE_SINGLE_INSTANCE_LOCK === "1";
+-const APP_NAME = process.env.PASEO_TEST_APP_NAME?.trim() || "Paseo";
++const APP_NAME = "Paseo Composer Trial";
+ const DESKTOP_WINDOW_CHROME_MODE = resolveDesktopWindowChromeMode({
+   platform: process.platform,
+   override: process.env.PASEO_DESKTOP_WINDOW_CONTROLS,
+@@ -144,6 +141,10 @@ const bootstrapComplete = new Promise<void>((resolve) => {
+ let bootstrapIsComplete = false;
+ 
+ app.setName(APP_NAME);
++const trialProfile = path.join(app.getPath("appData"), APP_NAME);
++mkdirSync(trialProfile, { recursive: true, mode: 0o700 });
++app.setPath("userData", trialProfile);
++log.initialize({ spyRendererConsole: true });
+ log.info("[desktop] app startup", {
+   version: app.getVersion(),
+   platform: process.platform,
+@@ -299,40 +300,29 @@ function installBrowserWindowOpenHandler(input: {
+   });
+ }
+ 
+-// In dev mode, detect git worktrees and isolate each instance so multiple
+-// Electron windows can run side-by-side (separate userData = separate lock).
+-let devWorktreeName: string | null = null;
+-const forcedUserDataDir = process.env.PASEO_ELECTRON_USER_DATA_DIR?.trim();
+-if (forcedUserDataDir) {
+-  app.setPath("userData", forcedUserDataDir);
+-  log.info("[dev-user-data] forced userData dir:", forcedUserDataDir);
+-} else if (!app.isPackaged) {
++const trialDaemonHome = path.join(trialProfile, "paseo-home");
++
++function applyTrialDaemonEnvironment(): void {
++  process.env.PASEO_HOME = trialDaemonHome;
++  delete process.env.PASEO_HOST;
++}
++
++applyTrialDaemonEnvironment();
++
++function initializeTrialDaemonConfig(): void {
++  mkdirSync(trialDaemonHome, { recursive: true, mode: 0o700 });
++  const config = { daemon: { listen: "127.0.0.1:0", relay: { enabled: false } } };
+   try {
+-    const topLevel = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+-      encoding: "utf-8",
+-      timeout: 3000,
+-      windowsHide: true,
+-    }).trim();
+-    devWorktreeName = path.basename(topLevel);
+-    // Main checkout (e.g. "paseo") gets default userData — only worktrees diverge.
+-    const commonDir = path.resolve(
+-      topLevel,
+-      execFileSync("git", ["rev-parse", "--git-common-dir"], {
+-        cwd: topLevel,
+-        encoding: "utf-8",
+-        timeout: 3000,
+-        windowsHide: true,
+-      }).trim(),
++    writeFileSync(
++      path.join(trialDaemonHome, "config.json"),
++      JSON.stringify(config, null, 2) + "\n",
++      {
++        flag: "wx",
++        mode: 0o600,
++      },
+     );
+-    const isWorktree = path.resolve(topLevel, ".git") !== commonDir;
+-    if (isWorktree) {
+-      app.setPath("userData", path.join(app.getPath("appData"), `Paseo-${devWorktreeName}`));
+-      log.info("[worktree] isolated userData for worktree:", devWorktreeName);
+-    } else {
+-      devWorktreeName = null;
+-    }
+-  } catch {
+-    devWorktreeName = null;
++  } catch (error) {
++    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+   }
+ }
+ 
+@@ -710,7 +700,7 @@ async function createWindow(
+     ? clampWindowStateToWorkAreas(savedWindowState, getWorkAreasPrimaryFirst())
+     : null;
+ 
+-  const title = devWorktreeName ? `${APP_NAME} (${devWorktreeName})` : APP_NAME;
++  const title = APP_NAME;
+   const browserHostLabel = `${browserHostComputerName} · Window ${++browserHostWindowNumber} (${browserHostSessionCode})`;
+   const mainWindow = new BrowserWindow({
+     title,
+@@ -749,10 +739,6 @@ async function createWindow(
+     browserKeyboard.detachHost(webContentsId);
+   });
+ 
+-  if (devWorktreeName) {
+-    app.dock?.setBadge(devWorktreeName);
+-  }
+-
+   if (restoredWindowState?.isMaximized) {
+     mainWindow.maximize();
+   }
+@@ -960,8 +946,8 @@ async function bootstrap(): Promise<void> {
+     return;
+   }
+ 
++  initializeTrialDaemonConfig();
+   await app.whenReady();
+-  void startAppUpdatePacing();
+ 
+   const appDistDir = getAppDistDir();
+   protocol.handle(APP_SCHEME, (request) => {
+@@ -1051,7 +1037,10 @@ async function bootstrap(): Promise<void> {
+ void runDesktopStartup({
+   hasPendingGuiLaunchRequest: Boolean(pendingOpenProjectPath || pendingAgentNavigation),
+   runCliPassthroughIfRequested,
+-  inheritLoginShellEnv,
++  inheritLoginShellEnv: () => {
++    inheritLoginShellEnv();
++    applyTrialDaemonEnvironment();
++  },
+   bootstrapGui: bootstrap,
+ }).catch((error) => {
+   const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+@@ -1080,22 +1069,7 @@ const quitLifecycle = createQuitLifecycle({
+       stopDaemon: () => stopDesktopDaemonViaCli("quit"),
+       showShutdownFeedback: showDaemonShutdownDialog,
+     }),
+-  installAppUpdateOnQuit: async (signal) => {
+-    let releaseChannel: "stable" | "beta" = "stable";
+-    try {
+-      releaseChannel = (await getDesktopSettingsStore().get()).releaseChannel;
+-    } catch (error) {
+-      log.warn(
+-        "[auto-updater] Failed to read desktop settings on quit, defaulting to stable:",
+-        error,
+-      );
+-    }
+-    return installAppUpdateOnQuit({
+-      currentVersion: app.getVersion(),
+-      releaseChannel,
+-      signal,
+-    });
+-  },
++  installAppUpdateOnQuit: async () => false,
+   createUpdateDeadlineSignal: () => AbortSignal.timeout(UPDATE_QUIT_DEADLINE_MS),
+   onStopError: (error) => {
+     log.error("[desktop daemon] failed to stop managed daemon on quit", error);

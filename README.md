@@ -18,6 +18,8 @@
 2. 在试用版的「设置 → 插件 → 更多操作 → 从来源安装」中，粘贴应用包内 `Contents/Resources/composer-enhancement-plugin` 目录的绝对路径。
 3. 切换到「已安装」，打开 **Composer Enhancement**，分别设置行内技能和行内图片。插件行上的开关控制整体启停。
 
+从终端操作试用版时，请直接运行应用包内的 `Contents/Resources/bin/paseo`。它默认连接试用版自己的 daemon。
+
 ### 试用
 
 - 用 `/` 或 `$` 选择当前 Agent 的技能。用 `@` 搜工作区文件。

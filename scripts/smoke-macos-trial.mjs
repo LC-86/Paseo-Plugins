@@ -52,16 +52,27 @@ const env = {
 };
 const cli = async (...args) =>
   JSON.parse((await run(bundledCli, [...args, "--json"], { env })).stdout);
-const child = spawn(
-  path.resolve(appPath, "Contents/MacOS", appName),
-  [`--remote-debugging-port=${port}`],
-  { env, stdio: "inherit" },
-);
-const exited = once(child, "exit");
+let child;
+let exited;
 let browser;
 let page;
 
 try {
+  const coldStart = await cli("daemon", "start", "--timeout", "30");
+  assert.equal(coldStart.action, "started");
+  assert.equal(coldStart.home, daemonHome);
+  assert.match(coldStart.listen, /^127\.0\.0\.1:[1-9]\d*$/);
+  assert.notEqual(coldStart.listen, "127.0.0.1:6767");
+  assert.notEqual(coldStart.listen, "127.0.0.1:6768");
+  assert.equal((await cli("daemon", "config", "get", "daemon.relay.enabled")).value, false);
+  await cli("daemon", "stop");
+
+  child = spawn(
+    path.resolve(appPath, "Contents/MacOS", appName),
+    [`--remote-debugging-port=${port}`],
+    { env, stdio: "inherit" },
+  );
+  exited = once(child, "exit");
   await expect
     .poll(
       async () => {
@@ -89,6 +100,10 @@ try {
   assert.notEqual(listen, "127.0.0.1:6767");
   assert.notEqual(listen, "127.0.0.1:6768");
   assert.equal((await cli("daemon", "config", "get", "daemon.relay.enabled")).value, false);
+  assert.deepEqual(
+    await page.evaluate(() => window.paseoDesktop.invoke("get_cli_install_status")),
+    { available: false, installed: false },
+  );
 
   const onboarding = page.getByTestId("onboarding-modal").getByRole("dialog");
   await onboarding.getByRole("button", { name: /^(Skip setup|跳过设置)$/ }).click();
@@ -214,11 +229,11 @@ try {
   throw error;
 } finally {
   await browser?.close().catch(() => {});
-  if (child.exitCode === null && child.signalCode === null) {
+  if (child?.exitCode === null && child.signalCode === null) {
     child.kill("SIGTERM");
     await Promise.race([exited, delay(15_000, null, { ref: false })]);
   }
-  if (child.exitCode === null && child.signalCode === null) {
+  if (child?.exitCode === null && child.signalCode === null) {
     child.kill("SIGKILL");
     await exited;
   }

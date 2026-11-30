@@ -134,7 +134,7 @@ index fb949b9..be22210 100644
    bucket: async (version) => rolloutBucket(await getStagingUserId(), version),
    pacing: appUpdatePacing,
 diff --git a/packages/desktop/src/main.ts b/packages/desktop/src/main.ts
-index 5693cf8..e31ede4 100644
+index 5693cf8..ffa3093 100644
 --- a/packages/desktop/src/main.ts
 +++ b/packages/desktop/src/main.ts
 @@ -5,7 +5,6 @@ process.emitWarning = (() => {}) as typeof process.emitWarning;
@@ -197,12 +197,12 @@ index 5693cf8..e31ede4 100644
 -} else if (!app.isPackaged) {
 +const trialDaemonHome = path.join(trialProfile, "paseo-home");
 +
-+function useTrialDaemonEnvironment(): void {
++function applyTrialDaemonEnvironment(): void {
 +  process.env.PASEO_HOME = trialDaemonHome;
 +  delete process.env.PASEO_HOST;
 +}
 +
-+useTrialDaemonEnvironment();
++applyTrialDaemonEnvironment();
 +
 +function initializeTrialDaemonConfig(): void {
 +  mkdirSync(trialDaemonHome, { recursive: true, mode: 0o700 });
@@ -271,7 +271,7 @@ index 5693cf8..e31ede4 100644
 -  inheritLoginShellEnv,
 +  inheritLoginShellEnv: () => {
 +    inheritLoginShellEnv();
-+    useTrialDaemonEnvironment();
++    applyTrialDaemonEnvironment();
 +  },
    bootstrapGui: bootstrap,
  }).catch((error) => {

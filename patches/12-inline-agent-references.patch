@@ -1,0 +1,1398 @@
+diff --git a/packages/app/e2e/browser/composer-autocomplete.spec.ts b/packages/app/e2e/browser/composer-autocomplete.spec.ts
+index c3683982680561ac284df22331eb1eb0d6783483..99030dd8c2d08175061b0755d89cad9859d994fd 100644
+--- a/packages/app/e2e/browser/composer-autocomplete.spec.ts
++++ b/packages/app/e2e/browser/composer-autocomplete.spec.ts
+@@ -1,4 +1,5 @@
+ import path from "node:path";
++import { seedAgentProfiles } from "../support/helpers/agent-profiles";
+ import { expect, test, type Page } from "../support/fixtures";
+ import {
+   attachFileFromMenu,
+@@ -733,6 +734,64 @@ test.describe("Composer autocomplete", () => {
+     }
+   });
+ 
++  test("selects an Agent profile as display-only text and restores its sent reference", async ({
++    page,
++  }) => {
++    const plugin = path.resolve(__dirname, "../../../../composer-enhancement-plugin");
++    await installLocalDesktopHost(page, plugin, "darwin");
++    const profiles = await seedAgentProfiles([
++      {
++        id: "composer-programmer",
++        name: "程序员",
++        provider: "codex",
++        model: "gpt-5",
++        icon: "code",
++        color: "blue",
++      },
++    ]);
++    const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
++    const previous = await client.getDaemonConfig();
++    try {
++      await client.patchDaemonConfig({ pluginsEnabled: true });
++      await client.installDirectoryPlugin(plugin);
++      const agent = await openReadyMockAgent(page);
++      try {
++        const input = composerLocator(page);
++        const menu = page.getByTestId("composer-autocomplete-popover");
++        await input.fill("  请让 @程序");
++        await expect(menu.getByText("程序员", { exact: true })).toBeVisible();
++        await expect(menu.getByText("Agent", { exact: true })).toBeVisible();
++        await input.press("Tab");
++        const draftReference = input.locator("[data-inline-agent]");
++        await expect(draftReference).toHaveText("程序员");
++        await expect(draftReference.locator("svg")).toHaveCount(1);
++        await expect(page.getByTestId("user-message")).toHaveCount(0);
++        await page.keyboard.insertText("检查代码。  ");
++        await page.screenshot({ path: test.info().outputPath("agent-reference-draft.png") });
++        await input.press("Enter");
++        const sentReference = page.getByTestId("sent-inline-agent");
++        await expect(sentReference).toHaveText("程序员");
++        await expect(page.getByTestId("user-message")).toContainText("请让 程序员 检查代码。");
++        await page.screenshot({ path: test.info().outputPath("agent-reference-sent.png") });
++        await page.reload();
++        await expect(sentReference).toHaveText("程序员");
++        await expect(sentReference.locator("svg")).toHaveCount(1);
++        await composerLocator(page).fill("程序员");
++        await expect(composerLocator(page).locator("[data-inline-agent]")).toHaveCount(0);
++        await composerLocator(page).fill("@程序");
++        await menu.getByText("程序员", { exact: true }).click();
++        await expect(composerLocator(page).locator("[data-inline-agent]")).toHaveText("程序员");
++      } finally {
++        await agent.cleanup();
++      }
++    } finally {
++      await client.removePlugin("composer-enhancement");
++      await client.patchDaemonConfig({ pluginsEnabled: previous.config.pluginsEnabled });
++      await client.close();
++      await profiles.restore();
++    }
++  });
++
+   test("selects dollar skills in place and restores the original composer when disabled", async ({
+     page,
+   }) => {
+diff --git a/packages/app/src/agent-profiles/index.ts b/packages/app/src/agent-profiles/index.ts
+index c97d7d68db32797a5906184eb8de494f3b5076b5..2c6a93b3be69f34d566124afa87c2570ae2ebd13 100644
+--- a/packages/app/src/agent-profiles/index.ts
++++ b/packages/app/src/agent-profiles/index.ts
+@@ -31,3 +31,5 @@ export {
+   AgentProfilesPage,
+   type AgentProfilesBeforeLeaveGuard,
+ } from "./settings/agent-profiles-section";
++
++export { resolveAgentProfileColor } from "./internal/profile-appearance";
+diff --git a/packages/app/src/agent-stream/view.tsx b/packages/app/src/agent-stream/view.tsx
+index 13e6e2a7783a6938ce12c3a1c0c2d279a0a1e213..695d72fe0d21ec60ab5cb07240a94562e9d010f1 100644
+--- a/packages/app/src/agent-stream/view.tsx
++++ b/packages/app/src/agent-stream/view.tsx
+@@ -397,7 +397,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
+     // Get serverId (fallback to agent's serverId if not provided)
+     const resolvedServerId = serverId ?? context.serverId ?? "";
+     const transformTimelineItem = useInstalledTimelineTransform(resolvedServerId);
+-    const { inlineSkills, inlineImages } = useComposerEnhancement(resolvedServerId);
++    const { inlineSkills, inlineImages, inlineAgents } = useComposerEnhancement(resolvedServerId);
+     const { commands: skillCommands } = useAgentCommandsQuery({
+       serverId: resolvedServerId,
+       agentId,
+@@ -731,6 +731,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
+             clientMessageId={item.clientMessageId}
+             message={item.text}
+             inlineImages={inlineImages}
++            inlineAgents={inlineAgents}
++            agentReferences={item.agentReferences}
+             skillReferences={
+               inlineSkills ? findRecognizedSkillReferences(item.text, skillCommands) : undefined
+             }
+@@ -754,6 +756,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
+         agentId,
+         client,
+         inlineImages,
++        inlineAgents,
+         inlineSkills,
+         pendingClientMessageIds,
+         resolvedServerId,
+diff --git a/packages/app/src/components/message.tsx b/packages/app/src/components/message.tsx
+index 92ae52b764c348df72ac57127379f0d4fc02e6b9..6bf06b67d493b77b40b2a086a9d979158b63b103 100644
+--- a/packages/app/src/components/message.tsx
++++ b/packages/app/src/components/message.tsx
+@@ -1,3 +1,5 @@
++import { useSentAgentReferences } from "@/composer/references/sent-agents";
++import type { AgentReference } from "@/composer/references/agent-reference";
+ import { useDisclosureHold } from "@/agent-stream/disclosure";
+ import { MessagePreview, MessageSender } from "@/components/user-message";
+ import { useStableEvent } from "@/hooks/use-stable-event";
+@@ -113,6 +115,8 @@ interface UserMessageProps {
+   clientMessageId?: string;
+   message: string;
+   inlineImages?: boolean;
++  inlineAgents?: boolean;
++  agentReferences?: AgentReference[];
+   skillReferences?: readonly RecognizedSkillReference[];
+   images?: UserMessageImageAttachment[];
+   attachments?: AgentAttachment[];
+@@ -419,6 +423,8 @@ export const UserMessage = memo(function UserMessage({
+   clientMessageId,
+   message,
+   inlineImages = false,
++  inlineAgents,
++  agentReferences,
+   skillReferences = NO_SKILL_REFERENCES,
+   images = NO_IMAGE_ATTACHMENTS,
+   attachments = [],
+@@ -447,6 +453,7 @@ export const UserMessage = memo(function UserMessage({
+   const restoredImages = useSentImages((state) =>
+     imageKey ? state.byMessage[imageKey] : undefined,
+   );
++  const shownAgents = useSentAgentReferences(imageKey, message, inlineAgents, agentReferences);
+   const messageImages = useMemo(() => {
+     if (!restoredImages) return images;
+     const liveImages = new Map(images.map((image) => [image.id, image]));
+@@ -466,6 +473,7 @@ export const UserMessage = memo(function UserMessage({
+     }
+     return { inline, separate };
+   }, [messageImages, useInlineImages]);
++  const hasInlineReferences = skillReferences.length + inline.length + shownAgents.length > 0;
+   const hasImages = separate.length > 0;
+   const hasAttachments = attachments.length > 0;
+   const showTrailingRow = !isPending && hasText && (isCompact || isNative || isHovered);
+@@ -562,9 +570,11 @@ export const UserMessage = memo(function UserMessage({
+             ) : null}
+             {hasText || inline.length > 0 ? (
+               <Text selectable style={userMessageStylesheet.text} dataSet={MESSAGE_TEXT_DATASET}>
+-                {isWeb && (skillReferences.length > 0 || inline.length > 0) ? (
++                {isWeb && hasInlineReferences ? (
+                   <SentMessageContent
+                     message={message}
++                    agents={shownAgents}
++                    serverId={serverId}
+                     skills={skillReferences}
+                     images={inline}
+                     onOpenImage={setLightboxMetadata}
+diff --git a/packages/app/src/components/ui/autocomplete.tsx b/packages/app/src/components/ui/autocomplete.tsx
+index c25f5bfe4eaff13bcb74853b0d309a17715e2cd0..ac39c65ee539775a6dae5def14d2175f2b986565 100644
+--- a/packages/app/src/components/ui/autocomplete.tsx
++++ b/packages/app/src/components/ui/autocomplete.tsx
+@@ -1,3 +1,4 @@
++import { AgentProfileGlyph } from "@/agent-profiles";
+ import { memo, useCallback, useMemo, useRef, useState } from "react";
+ import {
+   FlatList,
+@@ -31,6 +32,7 @@ import { useRevealActiveFlatListRow } from "./scroll-reveal";
+ import { StatusBadge } from "./status-badge";
+ 
+ export type AutocompleteOptionIcon =
++  | "agent-profile"
+   | "command"
+   | "skill"
+   | "plugin"
+@@ -40,6 +42,8 @@ export type AutocompleteOptionIcon =
+   | "directory";
+ 
+ export interface AutocompleteOption {
++  group?: string;
++  profileAppearance?: React.ComponentProps<typeof AgentProfileGlyph>;
+   id: string;
+   label: string;
+   icon: AutocompleteOptionIcon;
+@@ -66,6 +70,7 @@ interface AutocompleteProps {
+ }
+ 
+ const ROW_ICONS = {
++  "agent-profile": AgentProfileGlyph,
+   command: withUnistyles(SquareSlash, mutedIconColorMapping),
+   skill: withUnistyles(Sparkles, mutedIconColorMapping),
+   plugin: withUnistyles(Puzzle, mutedIconColorMapping),
+@@ -127,7 +132,7 @@ const AutocompleteRow = memo(function AutocompleteRow({
+       accessibilityLabel={description ? `${label}, ${description}` : label}
+     >
+       <View style={styles.itemIcon}>
+-        <Icon size={ROW_ICON_SIZE} />
++        <Icon {...option.profileAppearance} size={ROW_ICON_SIZE} />
+       </View>
+       <HighlightedText
+         text={label}
+@@ -287,14 +292,19 @@ function AutocompleteRows({
+ 
+   const renderRow = useCallback(
+     ({ item, index }: ListRenderItemInfo<AutocompleteOption>) => (
+-      <AutocompleteRow
+-        option={item}
+-        isSelected={index === selectedRow}
+-        showArgumentHint={!isCompact}
+-        onSelect={onSelect}
+-      />
++      <View>
++        {item.group && rows[index + (restsAt === "composer" ? 1 : -1)]?.group !== item.group ? (
++          <Text style={styles.itemDescription}>{item.group}</Text>
++        ) : null}
++        <AutocompleteRow
++          option={item}
++          isSelected={index === selectedRow}
++          showArgumentHint={!isCompact}
++          onSelect={onSelect}
++        />
++      </View>
+     ),
+-    [isCompact, onSelect, selectedRow],
++    [isCompact, onSelect, selectedRow, rows, restsAt],
+   );
+ 
+   return (
+diff --git a/packages/app/src/composer/actions.test.ts b/packages/app/src/composer/actions.test.ts
+index 6c68514e52b0d6ac09a8465816e4edca77dcb4d7..cb7ff2bccf490900599261299caf884905a43bdc 100644
+--- a/packages/app/src/composer/actions.test.ts
++++ b/packages/app/src/composer/actions.test.ts
+@@ -419,6 +419,58 @@ describe("pickAndPersistImages", () => {
+ });
+ 
+ describe("dispatchComposerAgentMessage", () => {
++  it("keeps a selected Agent profile in local display without changing the submitted task", async () => {
++    const reference = {
++      profileId: "programmer-id",
++      name: "程序员",
++      provider: "codex",
++      icon: "code",
++      color: "blue",
++      start: 3,
++      end: 6,
++    };
++    const client = createFakeSendClient();
++    for (const agentReferences of [[reference], undefined]) {
++      const submission = createFakeStream();
++      await dispatchComposerAgentMessage({
++        client,
++        agentId: "agent",
++        text: "请让 程序员 检查。",
++        attachments: [{ kind: "image", metadata: imageMetadata }],
++        agentReferences,
++        activeTurnBehavior: "interrupt",
++        encodeImages: async () => [{ data: "image-bytes", mimeType: "image/png" }],
++        submission,
++      });
++      expect(
++        submission.tail.get("agent")?.find((item) => item.kind === "user_message")?.agentReferences,
++      ).toEqual(agentReferences);
++    }
++    expect(
++      client.calls.map(({ text, options: { messageId: _messageId, ...options } }) => ({
++        text,
++        options,
++      })),
++    ).toEqual([
++      {
++        text: "请让 程序员 检查。",
++        options: {
++          activeTurnBehavior: "interrupt",
++          images: [{ data: "image-bytes", mimeType: "image/png" }],
++          attachments: [],
++        },
++      },
++      {
++        text: "请让 程序员 检查。",
++        options: {
++          activeTurnBehavior: "interrupt",
++          images: [{ data: "image-bytes", mimeType: "image/png" }],
++          attachments: [],
++        },
++      },
++    ]);
++  });
++
+   it("sends the same skill text and remaining image with or without inline positions", async () => {
+     const client = createFakeSendClient();
+     const text = "/review first /summarize second";
+diff --git a/packages/app/src/composer/actions.ts b/packages/app/src/composer/actions.ts
+index 5996069825f1d555f302095022bc74cc8b931b33..5a09ff695b98588e9e35f709b3c68da209e33034 100644
+--- a/packages/app/src/composer/actions.ts
++++ b/packages/app/src/composer/actions.ts
+@@ -1,3 +1,4 @@
++import type { AgentReference } from "./references/agent-reference";
+ import type { SelectedFile } from "@/attachments/selected-file";
+ import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
+ import type { ForgeSearchItem } from "@getpaseo/protocol/messages";
+@@ -186,6 +187,7 @@ export function cancelComposerAgent(input: CancelComposerAgentInput): Promise<vo
+ }
+ 
+ export interface DispatchComposerAgentMessageInput {
++  agentReferences?: AgentReference[];
+   client: ComposerSendClient;
+   agentId: string;
+   text: string;
+@@ -209,6 +211,7 @@ export async function dispatchComposerAgentMessage(
+   const userMessage = createUserMessage({
+     clientMessageId,
+     text: input.text,
++    agentReferences: input.agentReferences,
+     timestamp: new Date(),
+     images: buildTimelineImages(wirePayload.images, input.attachments),
+     attachments: wirePayload.attachments,
+diff --git a/packages/app/src/composer/draft/create-flow.ts b/packages/app/src/composer/draft/create-flow.ts
+index fb078d7a5dab8edf9099a0de4bd03c04ce84d952..817efaff1f3a04e66402c72146c32cd99490c95a 100644
+--- a/packages/app/src/composer/draft/create-flow.ts
++++ b/packages/app/src/composer/draft/create-flow.ts
+@@ -1,3 +1,4 @@
++import type { AgentReference } from "@/composer/references/agent-reference";
+ import { useCallback, useMemo, useReducer } from "react";
+ import { useTranslation } from "react-i18next";
+ import type { ComposerAttachment } from "@/attachments/types";
+@@ -13,6 +14,7 @@ import { createUserMessage, type UserMessageImageAttachment } from "@/types/stre
+ import type { AgentAttachment } from "@getpaseo/protocol/messages";
+ 
+ interface CreateAttempt {
++  agentReferences?: AgentReference[];
+   clientMessageId: string;
+   text: string;
+   timestamp: Date;
+@@ -75,6 +77,7 @@ interface CreateRequestResult<TCreateResult> {
+ }
+ 
+ interface SubmitContext {
++  agentReferences?: AgentReference[];
+   text: string;
+   attachments: ComposerAttachment[];
+   cwd: string;
+@@ -192,6 +195,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
+             createResult.agentId,
+             createUserMessage({
+               clientMessageId: attempt.clientMessageId,
++              agentReferences: attempt.agentReferences,
+               text: attempt.text,
+               timestamp: attempt.timestamp,
+               images: attempt.images,
+@@ -229,7 +233,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
+   );
+ 
+   const handleCreateFromInput = useCallback(
+-    async ({ text, attachments, cwd }: SubmitContext) => {
++    async ({ text, attachments, cwd, agentReferences }: SubmitContext) => {
+       const existing = useCreateFlowStore.getState().pendingByDraftId[draftId];
+       if (
+         isSubmitting ||
+@@ -275,6 +279,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
+       }
+ 
+       const attempt: CreateAttempt = {
++        agentReferences,
+         clientMessageId: `${draftId}:initial-message`,
+         text: trimmedPrompt,
+         timestamp: new Date(),
+diff --git a/packages/app/src/composer/draft/input-draft.ts b/packages/app/src/composer/draft/input-draft.ts
+index b3019e371fee624255aa4f7e58c30cb3b1307c19..b22e2bc65f24d43a27d1c31f14188e602322dd02 100644
+--- a/packages/app/src/composer/draft/input-draft.ts
++++ b/packages/app/src/composer/draft/input-draft.ts
+@@ -178,7 +178,12 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
+       const hasAnchoredImages = store.drafts[draftKey]?.input.attachments.some(
+         (attachment) => attachment.kind === "image" && attachment.inlineOffset !== undefined,
+       );
+-      if (isWeb && !hasAnchoredImages && !pendingInlineImages.hasInsertion(draftKey)) {
++      if (
++        isWeb &&
++        !hasAnchoredImages &&
++        !store.drafts[draftKey]?.input.agentReferences?.length &&
++        !pendingInlineImages.hasInsertion(draftKey)
++      ) {
+         textPublication.stage(nextText);
+         return;
+       }
+diff --git a/packages/app/src/composer/index.tsx b/packages/app/src/composer/index.tsx
+index 856af12785c26b21f1bd0b6b0407d110be376a74..ca2685f8e82f2b632adc0765efcd2f97709b50a1 100644
+--- a/packages/app/src/composer/index.tsx
++++ b/packages/app/src/composer/index.tsx
+@@ -1,3 +1,4 @@
++import { validAgentReferences, type AgentReference } from "./references/agent-reference";
+ import {
+   useComposerEditingSession,
+   useComposerFullscreen,
+@@ -1390,6 +1391,26 @@ function ComposerContentImpl({
+   const composerEnhancement = useComposerEnhancement(serverId);
+   const inlineImageEnabled =
+     composerEnhancement.inlineImages && inputMode === "chat" && !readOnly && draftKey !== undefined;
++  const draftAgentReferences = useDraftStore((state) =>
++    draftKey === undefined ? undefined : state.drafts[draftKey]?.input.agentReferences,
++  );
++  const onAgentReference = useCallback(
++    (reference: AgentReference, text: string) => {
++      if (draftKey === undefined) return;
++      useDraftStore.getState().editDraftText({ draftKey, text });
++      useDraftStore.getState().updateDraftInput({
++        draftKey,
++        update: (draft) => ({
++          ...draft,
++          agentReferences: validAgentReferences(draft.text, [
++            ...(draft.agentReferences ?? []),
++            reference,
++          ]),
++        }),
++      });
++    },
++    [draftKey],
++  );
+   const client = useHostRuntimeClient(serverId);
+   const isConnected = useHostRuntimeIsConnected(serverId);
+   const agentDirectoryStatus = useHostRuntimeAgentDirectoryStatus(serverId);
+@@ -1729,6 +1750,7 @@ function ComposerContentImpl({
+         text: string,
+         attachments: ComposerAttachment[],
+         activeTurnBehavior: "interrupt" | "steer",
++        agentReferences?: AgentReference[],
+       ) => Promise<void>)
+     | null
+   >(null);
+@@ -1791,10 +1813,19 @@ function ComposerContentImpl({
+   }, [focusInput, onFocusInput]);
+ 
+   const submitMessage = useCallback(
+-    async (text: string, submitAttachments: ComposerAttachment[]) => {
++    async (
++      text: string,
++      submitAttachments: ComposerAttachment[],
++      agentReferences?: AgentReference[],
++    ) => {
+       onMessageSent?.();
+       if (onSubmitMessageRef.current) {
+-        await onSubmitMessageRef.current({ text, attachments: submitAttachments, cwd });
++        await onSubmitMessageRef.current({
++          text,
++          attachments: submitAttachments,
++          cwd,
++          agentReferences,
++        });
+         return;
+       }
+       if (!sendAgentMessageRef.current) {
+@@ -1805,6 +1836,7 @@ function ComposerContentImpl({
+         text,
+         submitAttachments,
+         appSettings.sendBehavior === "steer" ? "steer" : "interrupt",
++        agentReferences,
+       );
+     },
+     [appSettings.sendBehavior, cwd, onMessageSent, t],
+@@ -1820,6 +1852,7 @@ function ComposerContentImpl({
+       text: string,
+       sendAttachments: ComposerAttachment[],
+       activeTurnBehavior: "interrupt" | "steer",
++      agentReferences?: AgentReference[],
+     ) => {
+       if (!client) {
+         throw new Error(t("workspace.terminal.hostDisconnected"));
+@@ -1827,6 +1860,7 @@ function ComposerContentImpl({
+       await dispatchComposerAgentMessage({
+         client,
+         agentId: targetAgentId,
++        agentReferences,
+         text,
+         attachments: sendAttachments,
+         attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
+@@ -1913,6 +1947,19 @@ function ComposerContentImpl({
+       outgoingAttachments: ComposerAttachment[],
+       forceSend?: boolean,
+     ) => {
++      const draft =
++        draftKey === undefined ? undefined : useDraftStore.getState().getDraftInput(draftKey);
++      const draftText = draft?.text ?? outgoingMessage;
++      const leadingSpace = draftText.length - draftText.trimStart().length;
++      const shiftedReferences: AgentReference[] = [];
++      for (const reference of draft?.agentReferences ?? []) {
++        shiftedReferences.push({
++          ...reference,
++          start: reference.start - leadingSpace,
++          end: reference.end - leadingSpace,
++        });
++      }
++      const agentReferences = validAgentReferences(outgoingMessage.trim(), shiftedReferences);
+       const result = await submitAgentInput({
+         message: outgoingMessage,
+         attachments: outgoingAttachments,
+@@ -1931,7 +1978,7 @@ function ComposerContentImpl({
+           if (submitBehavior !== "preserve-and-lock") {
+             beginSubmit(submitAttachments);
+           }
+-          await submitMessage(submitText, submitAttachments);
++          await submitMessage(submitText, submitAttachments, agentReferences);
+         },
+         clearDraft,
+         setUserInput: replaceUserInput,
+@@ -1951,6 +1998,7 @@ function ComposerContentImpl({
+       });
+     },
+     [
++      draftKey,
+       allowEmptySubmit,
+       beginSubmit,
+       clearDraft,
+@@ -2750,6 +2798,8 @@ function ComposerContentImpl({
+     () => ({
+       setUserInput: replaceUserInput,
+       inlineSkills: composerEnhancement.inlineSkills,
++      inlineAgents: composerEnhancement.inlineAgents && draftKey !== undefined,
++      onAgentReference,
+       serverId,
+       agentId,
+       draft: commandDraft,
+@@ -2760,6 +2810,9 @@ function ComposerContentImpl({
+     [
+       replaceUserInput,
+       composerEnhancement.inlineSkills,
++      composerEnhancement.inlineAgents,
++      draftKey,
++      onAgentReference,
+       serverId,
+       agentId,
+       commandDraft,
+@@ -2885,6 +2938,10 @@ function ComposerContentImpl({
+                   onAttachButtonRef={handleAttachButtonRef}
+                   onAddImages={addImages}
+                   inlineImages={inlineImages}
++                  agentReferences={
++                    composerEnhancement.inlineAgents ? draftAgentReferences : undefined
++                  }
++                  referenceServerId={serverId}
+                   onPasteInlineImages={inlineImageEnabled ? handlePasteInlineImages : undefined}
+                   onPasteImages={handleNativePasteImages}
+                   client={client}
+diff --git a/packages/app/src/composer/input/enhanced-editor.types.ts b/packages/app/src/composer/input/enhanced-editor.types.ts
+index f33160321f44ba8efe788b399e403a17d560a51b..d4d898a70467775685f2b0cc0a842f2695c42870 100644
+--- a/packages/app/src/composer/input/enhanced-editor.types.ts
++++ b/packages/app/src/composer/input/enhanced-editor.types.ts
+@@ -1,3 +1,4 @@
++import type { AgentReference } from "@/composer/references/agent-reference";
+ import type { TextInputKeyPressEventData, TextInputSelectionChangeEventData } from "react-native";
+ import type { EditingTextInputProps } from "@/components/ui/text-input";
+ import type { AgentSlashCommand } from "@/agent-commands";
+@@ -35,6 +36,8 @@ export interface EnhancedComposerEditorProps {
+   skills: readonly AgentSlashCommand[];
+   localCommands?: ComposerLocalCommands;
+   inlineImages?: InlineImageWidgets;
++  agentReferences?: readonly AgentReference[];
++  referenceServerId?: string;
+   onChangeText(text: string, edit?: ComposerTextEdit): void;
+   onFocus(): void;
+   onBlur(): void;
+diff --git a/packages/app/src/composer/input/enhanced-editor.web.tsx b/packages/app/src/composer/input/enhanced-editor.web.tsx
+index b2e08dd81cf7097201d8562a74a7e736dc132ed4..df9132893c71776986c9ffa8512a3d7400038ff5 100644
+--- a/packages/app/src/composer/input/enhanced-editor.web.tsx
++++ b/packages/app/src/composer/input/enhanced-editor.web.tsx
+@@ -1,3 +1,7 @@
++import { createPortal } from "react-dom";
++import { AgentProfileGlyph, resolveAgentProfileColor } from "@/agent-profiles";
++import { identityForeground } from "@/styles/identity-colors";
++import { validAgentReferences } from "@/composer/references/agent-reference";
+ import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef } from "react";
+ import { StyleSheet, type DimensionValue } from "react-native";
+ import {
+@@ -98,6 +102,27 @@ const skillDecorations = StateField.define<{
+   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
+ });
+ 
++class AgentIcon extends WidgetType {
++  constructor(private readonly element: HTMLElement) {
++    super();
++  }
++  toDOM() {
++    return this.element;
++  }
++}
++const setAgentDecorations = StateEffect.define<ReturnType<typeof Decoration.set>>();
++const agentDecorations = StateField.define({
++  create: () => Decoration.none,
++  update(current, transaction) {
++    const next = transaction.effects.find((effect) => effect.is(setAgentDecorations));
++    return next?.value ?? current.map(transaction.changes);
++  },
++  provide: (field) => [
++    EditorView.decorations.from(field),
++    EditorView.atomicRanges.of((view) => view.state.field(field)),
++  ],
++});
++
+ const composerTheme = EditorView.theme({
+   "&": { height: "100%", color: "inherit", backgroundColor: "transparent" },
+   "&.cm-focused": { outline: "none" },
+@@ -205,6 +230,7 @@ export const EnhancedComposerEditor = forwardRef<
+       composerTheme,
+       EditorView.lineWrapping,
+       skillDecorations,
++      agentDecorations,
+       inlineImageWidgets,
+       inlineImageWidgetTheme,
+       settings.current.of([]),
+@@ -297,6 +323,38 @@ export const EnhancedComposerEditor = forwardRef<
+   useLayoutEffect(() => {
+     editor.current?.dispatch({ effects: setInlineImageWidgets.of(props.inlineImages) });
+   }, [props.inlineImages]);
++  const agentIcons = useMemo(
++    () =>
++      (props.agentReferences ?? []).map((reference) => {
++        const element = document.createElement("span");
++        const color = resolveAgentProfileColor(reference.color);
++        element.style.cssText = `display:inline-flex;align-items:center;gap:4px;vertical-align:-0.08em;font-weight:550;color:${color === "none" ? "inherit" : identityForeground(color, props.colorScheme ?? "light")}`;
++        element.dataset.inlineAgent = reference.profileId;
++        return { reference, element };
++      }),
++    [props.agentReferences, props.colorScheme],
++  );
++  useLayoutEffect(() => {
++    const view = editor.current;
++    if (!view) return;
++    const valid = new Set(validAgentReferences(view.state.doc.toString(), props.agentReferences));
++    view.dispatch({
++      effects: setAgentDecorations.of(
++        Decoration.set(
++          agentIcons.flatMap(({ reference, element }) => {
++            if (!valid.has(reference)) return [];
++            return [
++              Decoration.replace({ widget: new AgentIcon(element) }).range(
++                reference.start,
++                reference.end,
++              ),
++            ];
++          }),
++          true,
++        ),
++      ),
++    });
++  }, [agentIcons, props.agentReferences, props.colorScheme]);
+   const hasInlineImages = Boolean(props.inlineImages?.references.length);
+   useLayoutEffect(() => {
+     const dataAttributes = {
+@@ -382,5 +440,24 @@ export const EnhancedComposerEditor = forwardRef<
+       "--composer-image-background": imageBackground,
+     };
+   }, [props.style, props.placeholderTextColor, skill, imageText, imageBackground]);
+-  return <div ref={container} style={style} />;
++  return (
++    <>
++      <div ref={container} style={style} />
++      {agentIcons.map(({ reference, element }) =>
++        createPortal(
++          <>
++            <AgentProfileGlyph
++              icon={reference.icon}
++              color={reference.color}
++              provider={reference.provider}
++              serverId={props.referenceServerId}
++              size={14}
++            />
++            {reference.name}
++          </>,
++          element,
++        ),
++      )}
++    </>
++  );
+ });
+diff --git a/packages/app/src/composer/input/input.tsx b/packages/app/src/composer/input/input.tsx
+index 390af1d92256a61225be47c7d5b6c5ed11a09244..acf736be0e6768ea1075abe50f1dbe4a9cb8d51c 100644
+--- a/packages/app/src/composer/input/input.tsx
++++ b/packages/app/src/composer/input/input.tsx
+@@ -1,3 +1,4 @@
++import type { AgentReference } from "@/composer/references/agent-reference";
+ import { useKeyboardFocusSurface } from "@/keyboard";
+ import type { SendShortcut } from "@/hooks/use-settings";
+ import {
+@@ -195,6 +196,8 @@ export interface MessageInputProps {
+   onAddImages?: (images: ImageAttachment[]) => void;
+   onPasteInlineImages?: OnPasteInlineImages;
+   inlineImages?: InlineImageWidgets;
++  agentReferences?: readonly AgentReference[];
++  referenceServerId?: string;
+   onPasteImages?: (files: readonly NativePastedFile[]) => void;
+   client: DaemonClient | null;
+   /** Dictation start gate from host runtime (socket connected + directory ready). */
+@@ -726,6 +729,8 @@ interface ComposerTextSurfaceProps {
+   accessibilityLabel: string;
+   onChangeText: (text: string, edit?: ComposerTextEdit) => void;
+   inlineImages?: InlineImageWidgets;
++  agentReferences?: readonly AgentReference[];
++  referenceServerId?: string;
+   onFocus: () => void;
+   onBlur: () => void;
+   editable: boolean;
+@@ -816,13 +821,15 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
+           {`${measurementText}\u200b`}
+         </Text>
+       ) : null}
+-      {skillCatalog || props.inlineImages ? (
++      {[skillCatalog, props.inlineImages, props.agentReferences?.length].some(Boolean) ? (
+         <EnhancedComposerTextInput
+           ref={props.textInputRef}
+           initialValue={props.value}
+           skills={skillCatalog?.skills ?? NO_SKILLS}
+           localCommands={skillCatalog?.localCommands}
+           inlineImages={props.inlineImages}
++          agentReferences={props.agentReferences}
++          referenceServerId={props.referenceServerId}
+           style={textInputStyle}
+           placeholder={props.placeholder}
+           accessibilityLabel={props.accessibilityLabel}
+@@ -1256,6 +1263,8 @@ interface ResolvedMessageInputProps {
+   onAddImages: ((images: ImageAttachment[]) => void) | undefined;
+   onPasteInlineImages: OnPasteInlineImages | undefined;
+   inlineImages: InlineImageWidgets | undefined;
++  agentReferences: readonly AgentReference[] | undefined;
++  referenceServerId: string | undefined;
+   onPasteImages: ((files: readonly NativePastedFile[]) => void) | undefined;
+   client: DaemonClient | null;
+   isReadyForDictation: boolean | undefined;
+@@ -1306,6 +1315,8 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
+     onAddImages: props.onAddImages,
+     onPasteInlineImages: props.onPasteInlineImages,
+     inlineImages: props.inlineImages,
++    agentReferences: props.agentReferences,
++    referenceServerId: props.referenceServerId,
+     onPasteImages: props.onPasteImages,
+     client: props.client,
+     isReadyForDictation: props.isReadyForDictation,
+@@ -1390,6 +1401,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
+       onAddImages,
+       onPasteInlineImages,
+       inlineImages,
++      agentReferences,
++      referenceServerId,
+       onPasteImages,
+       client,
+       isReadyForDictation,
+@@ -2279,6 +2292,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
+             accessibilityLabel={t(mode.accessibilityLabelKey)}
+             onChangeText={handleInputChange}
+             inlineImages={inlineImages}
++            agentReferences={agentReferences}
++            referenceServerId={referenceServerId}
+             onFocus={handleInputFocus}
+             onBlur={handleInputBlur}
+             editable={!isDictating && !isRealtimeVoiceForCurrentAgent && !disabled}
+@@ -2316,6 +2331,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
+         mode.accessibilityLabelKey,
+         handleInputChange,
+         inlineImages,
++        agentReferences,
++        referenceServerId,
+         handleInputFocus,
+         handleInputBlur,
+         isDictating,
+diff --git a/packages/app/src/composer/references/agent-reference.ts b/packages/app/src/composer/references/agent-reference.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3682a973216f2c5c4b566813aa9894d62eca5df7
+--- /dev/null
++++ b/packages/app/src/composer/references/agent-reference.ts
+@@ -0,0 +1,62 @@
++import { z } from "zod";
++
++// Display identity only; never include profile instructions or execution settings.
++export const AgentReferenceSchema = z.object({
++  profileId: z.string(),
++  name: z.string(),
++  provider: z.string(),
++  icon: z.string().optional(),
++  color: z.string().optional(),
++  start: z.number().int().nonnegative(),
++  end: z.number().int().nonnegative(),
++});
++export type AgentReference = z.infer<typeof AgentReferenceSchema>;
++
++export function validAgentReferences(
++  text: string,
++  references: readonly AgentReference[] = [],
++): AgentReference[] {
++  let end = 0;
++  return [...references]
++    .sort((a, b) => a.start - b.start)
++    .filter((reference) => {
++      if (
++        reference.start < end ||
++        reference.end <= reference.start ||
++        text.slice(reference.start, reference.end) !== reference.name
++      )
++        return false;
++      end = reference.end;
++      return true;
++    });
++}
++
++export function mapAgentReferences(
++  previous: string,
++  next: string,
++  references: readonly AgentReference[] = [],
++): AgentReference[] {
++  let start = 0;
++  let beforeEnd = previous.length;
++  let afterEnd = next.length;
++  while (start < beforeEnd && start < afterEnd && previous[start] === next[start]) start++;
++  while (beforeEnd > start && afterEnd > start && previous[beforeEnd - 1] === next[afterEnd - 1]) {
++    beforeEnd--;
++    afterEnd--;
++  }
++  return validAgentReferences(
++    next,
++    references.flatMap((reference) => {
++      if (reference.end <= start) return [reference];
++      if (reference.start >= beforeEnd)
++        return [
++          {
++            ...reference,
++            start: reference.start + afterEnd - beforeEnd,
++            end: reference.end + afterEnd - beforeEnd,
++          },
++        ];
++      return [];
++    }),
++  );
++}
+diff --git a/packages/app/src/composer/references/message-content.tsx b/packages/app/src/composer/references/message-content.tsx
+index c4695c94a081f84d62ada6ecd653c12c3a680a77..2a22dc9f9377d6c304659ef9d4acc8e7ba4a3ab7 100644
+--- a/packages/app/src/composer/references/message-content.tsx
++++ b/packages/app/src/composer/references/message-content.tsx
+@@ -1,4 +1,7 @@
+-import { Fragment, type ReactNode } from "react";
++import { AgentProfileGlyph, resolveAgentProfileColor } from "@/agent-profiles";
++import { identityForeground } from "@/styles/identity-colors";
++import { validAgentReferences, type AgentReference } from "./agent-reference";
++import { Fragment, useMemo, type ReactNode } from "react";
+ import { Image as ImageIcon, Sparkles } from "lucide-react-native";
+ import { withUnistyles } from "react-native-unistyles";
+ import { useAttachmentPreviewUrl } from "@/attachments/use-attachment-preview-url";
+@@ -9,6 +12,8 @@ import { composerReferenceColors } from "./colors";
+ 
+ interface MessageContentProps {
+   message: string;
++  agents?: readonly AgentReference[];
++  serverId?: string;
+   skills: readonly RecognizedSkillReference[];
+   images: readonly UserMessageImageAttachment[];
+   openImageLabel: string;
+@@ -84,8 +89,42 @@ function InlineImage({
+   );
+ }
+ 
++function InlineAgent({
++  reference,
++  serverId,
++  colorScheme,
++  children,
++}: {
++  reference: AgentReference;
++  serverId?: string;
++  colorScheme?: "light" | "dark";
++  children: ReactNode;
++}) {
++  const style = useMemo(() => {
++    const color = resolveAgentProfileColor(reference.color);
++    return {
++      color: color === "none" ? "inherit" : identityForeground(color, colorScheme ?? "light"),
++      fontWeight: 550,
++    };
++  }, [reference.color, colorScheme]);
++  return (
++    <span data-testid="sent-inline-agent" data-profile-id={reference.profileId} style={style}>
++      <AgentProfileGlyph
++        icon={reference.icon}
++        color={reference.color}
++        provider={reference.provider}
++        serverId={serverId}
++        size={14}
++      />
++      {children}
++    </span>
++  );
++}
++
+ function MessageContent({
+   message,
++  agents,
++  serverId,
+   skills,
+   images,
+   openImageLabel,
+@@ -128,19 +167,43 @@ function MessageContent({
+ 
+   return (
+     <>
+-      {skills.map(({ start, end }) => {
+-        const precedingText = renderThrough(start, true);
+-        cursor = start + 1;
+-        return (
+-          <Fragment key={start}>
+-            {precedingText}
+-            <span data-testid="sent-inline-skill" style={{ color: colors.skill, fontWeight: 550 }}>
+-              <Sparkles size="0.88em" strokeWidth={1.8} color="currentColor" aria-hidden />{" "}
+-              {renderThrough(end, false)}
+-            </span>
+-          </Fragment>
+-        );
+-      })}
++      {[
++        ...skills.map((skill) => ({ ...skill, agent: undefined as AgentReference | undefined })),
++        ...validAgentReferences(message, agents).map((agent) => ({
++          start: agent.start,
++          end: agent.end,
++          agent,
++        })),
++      ]
++        .sort((a, b) => a.start - b.start)
++        .map(({ start, end, agent }) => {
++          if (start < cursor) return null;
++          if (agent) {
++            const precedingText = renderThrough(start, true);
++            return (
++              <Fragment key={start}>
++                {precedingText}
++                <InlineAgent reference={agent} serverId={serverId} colorScheme={colorScheme}>
++                  {renderThrough(end, false)}
++                </InlineAgent>
++              </Fragment>
++            );
++          }
++          const precedingText = renderThrough(start, true);
++          cursor = start + 1;
++          return (
++            <Fragment key={start}>
++              {precedingText}
++              <span
++                data-testid="sent-inline-skill"
++                style={{ color: colors.skill, fontWeight: 550 }}
++              >
++                <Sparkles size="0.88em" strokeWidth={1.8} color="currentColor" aria-hidden />{" "}
++                {renderThrough(end, false)}
++              </span>
++            </Fragment>
++          );
++        })}
+       {renderThrough(message.length, true)}
+     </>
+   );
+diff --git a/packages/app/src/composer/references/sent-agents.ts b/packages/app/src/composer/references/sent-agents.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..aa8b0076eb345586c0ef6c367648992dae8b920f
+--- /dev/null
++++ b/packages/app/src/composer/references/sent-agents.ts
+@@ -0,0 +1,54 @@
++import { z } from "zod";
++import { create } from "zustand";
++import { createJSONStorage, persist } from "zustand/middleware";
++import type { UserMessageItem } from "@/types/stream";
++import { AgentReferenceSchema, validAgentReferences, type AgentReference } from "./agent-reference";
++import { sentImagesKey } from "./sent-images";
++
++const schema = z.object({ byMessage: z.record(z.string(), z.array(AgentReferenceSchema)) });
++const useSentAgents = create<z.infer<typeof schema>>()(
++  persist(() => ({ byMessage: {} }), {
++    name: "paseo-sent-inline-agents",
++    storage: createJSONStorage(() => localStorage),
++    merge: (stored, current) => schema.safeParse(stored).data ?? current,
++  }),
++);
++
++export function saveSentAgents(serverId: string, agentId: string, message: UserMessageItem) {
++  if (!message.clientMessageId) return;
++  const references = validAgentReferences(message.text, message.agentReferences);
++  if (!references.length) return;
++  const key = sentImagesKey(serverId, agentId, message.clientMessageId);
++  try {
++    useSentAgents.setState(({ byMessage }) => ({ byMessage: { ...byMessage, [key]: references } }));
++  } catch (error) {
++    console.warn("[Composer] Could not save sent Agent references", error);
++  }
++}
++
++export function forgetRejectedSentAgents(
++  serverId: string,
++  agentId: string,
++  clientMessageId: string,
++) {
++  const key = sentImagesKey(serverId, agentId, clientMessageId);
++  const { byMessage } = useSentAgents.getState();
++  if (!(key in byMessage)) return;
++  const next = { ...byMessage };
++  delete next[key];
++  try {
++    useSentAgents.setState({ byMessage: next });
++  } catch (error) {
++    console.warn("[Composer] Could not remove rejected Agent references", error);
++  }
++}
++
++export function useSentAgentReferences(
++  key: string | undefined,
++  text: string,
++  enabled: boolean | undefined,
++  live?: AgentReference[],
++): AgentReference[] {
++  const restored = useSentAgents((state) => (key ? state.byMessage[key] : undefined));
++  return enabled ? validAgentReferences(text, restored ?? live) : [];
++}
+diff --git a/packages/app/src/composer/submission/writer.ts b/packages/app/src/composer/submission/writer.ts
+index e346aa1632e406cded2694b509b8e2612129ba7f..e76acc1ae5f8fb410bb838c373e9b7634b371b5c 100644
+--- a/packages/app/src/composer/submission/writer.ts
++++ b/packages/app/src/composer/submission/writer.ts
+@@ -1,3 +1,4 @@
++import { saveSentAgents, forgetRejectedSentAgents } from "@/composer/references/sent-agents";
+ import type { MessageSubmissionWriter } from "@/composer/actions";
+ import { forgetRejectedSentImages, saveSentImages } from "@/composer/references/sent-images";
+ import { useSessionStore } from "@/stores/session-store";
+@@ -63,10 +64,14 @@ export function createMessageSubmissionWriter(serverId: string): MessageSubmissi
+     begin: (agentId, message) => {
+       writer.begin(agentId, message);
+       saveSentImages(serverId, agentId, message);
++      saveSentAgents(serverId, agentId, message);
+     },
+     reject: (agentId, clientMessageId) => {
+       const result = writer.reject(agentId, clientMessageId);
+-      if (result === "rejected") forgetRejectedSentImages(serverId, agentId, clientMessageId);
++      if (result === "rejected") {
++        forgetRejectedSentImages(serverId, agentId, clientMessageId);
++        forgetRejectedSentAgents(serverId, agentId, clientMessageId);
++      }
+       return result;
+     },
+   };
+@@ -78,5 +83,6 @@ export function handoffCreatedAgentMessageSubmission(
+   message: UserMessageItem,
+ ): boolean {
+   saveSentImages(serverId, agentId, message);
++  saveSentAgents(serverId, agentId, message);
+   return useSessionStore.getState().handoffCreatedAgentUserMessage(serverId, agentId, message);
+ }
+diff --git a/packages/app/src/composer/types.ts b/packages/app/src/composer/types.ts
+index cb46412de0f88ba83216bb35b3a3e17efff32f0f..29808d729a95560d1968213dc0ac1a53a4e77484 100644
+--- a/packages/app/src/composer/types.ts
++++ b/packages/app/src/composer/types.ts
+@@ -1,8 +1,10 @@
++import type { AgentReference } from "./references/agent-reference";
+ import type { AttachmentMetadata, ComposerAttachment } from "@/attachments/types";
+ 
+ export type ImageAttachment = AttachmentMetadata;
+ 
+ export interface MessagePayload {
++  agentReferences?: AgentReference[];
+   text: string;
+   attachments: ComposerAttachment[];
+   cwd: string;
+diff --git a/packages/app/src/hooks/use-agent-autocomplete.ts b/packages/app/src/hooks/use-agent-autocomplete.ts
+index e0ee2eb487752a39271a16e903b01fe70dcace35..fd815f34b8228248d9f54ad94512c0d0928ee08a 100644
+--- a/packages/app/src/hooks/use-agent-autocomplete.ts
++++ b/packages/app/src/hooks/use-agent-autocomplete.ts
+@@ -1,3 +1,5 @@
++import { useAgentProfiles, type AgentProfile } from "@/agent-profiles";
++import type { AgentReference } from "@/composer/references/agent-reference";
+ import { useCallback, useEffect, useMemo, useState } from "react";
+ import { keepPreviousData, useQuery } from "@tanstack/react-query";
+ import type { TFunction } from "i18next";
+@@ -36,6 +38,8 @@ import {
+ interface UseAgentAutocompleteInput {
+   userInput: string;
+   inlineSkills?: boolean;
++  inlineAgents?: boolean;
++  onAgentReference?: (reference: AgentReference, text: string) => void;
+   cursorIndex: number;
+   setUserInput: (
+     nextValue: string,
+@@ -62,6 +66,7 @@ interface AgentAutocompleteInputSnapshot {
+ }
+ 
+ type AgentAutocompleteOption =
++  | (AutocompleteOption & { type: "agent_profile"; profile: AgentProfile })
+   | (AutocompleteOption & { type: "client_command"; command: ClientSlashCommand })
+   | (AutocompleteOption & {
+       type: "plugin_command";
+@@ -242,6 +247,8 @@ interface BuildAutocompleteOptionsInput {
+   activeCommand: CommandRange | null;
+   activeFileMention: FileMentionRange | null;
+   fileSuggestions: DirectorySuggestionEntry[];
++  profiles: readonly AgentProfile[];
++  serverId: string;
+   t: TFunction;
+ }
+ 
+@@ -293,14 +300,30 @@ function buildAutocompleteOptions(input: BuildAutocompleteOptionsInput): AgentAu
+   const activeFileMention = input.activeFileMention;
+   if (input.mode === "file" && activeFileMention) {
+     const orderedEntries = orderAutocompleteOptions(input.fileSuggestions);
+-    return orderedEntries.map((entry) => ({
++    const files: AgentAutocompleteOption[] = orderedEntries.map((entry) => ({
+       type: "workspace_entry" as const,
+       id: `${entry.kind}:${entry.path}`,
+       label: entry.path,
+       icon: entry.kind,
+       entryPath: entry.path,
+       mention: activeFileMention,
++      group: input.profiles.length ? "Files" : undefined,
++    }));
++    const profiles: AgentAutocompleteOption[] = orderAutocompleteOptions(
++      input.profiles.filter((profile) =>
++        profile.name.toLocaleLowerCase().includes(activeFileMention.query.toLocaleLowerCase()),
++      ),
++    ).map((profile) => ({
++      type: "agent_profile",
++      profile,
++      id: `agent-profile:${profile.id}`,
++      label: profile.name,
++      icon: "agent-profile",
++      profileAppearance: { ...profile, serverId: input.serverId },
++      description: [profile.provider, profile.model].filter(Boolean).join(" · "),
++      group: "Agent",
+     }));
++    return [...files, ...profiles];
+   }
+ 
+   return [];
+@@ -403,6 +426,7 @@ function resolveFileMenu(input: {
+   t: TFunction;
+ }): AutocompleteMenu {
+   const options = input.options();
++  if (options.some((option) => option.type === "agent_profile")) return { options, status: null };
+   if (input.isPending || (input.isLoading && options.length === 0)) {
+     return {
+       options: [],
+@@ -534,6 +558,8 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
+   const {
+     userInput,
+     inlineSkills,
++    inlineAgents,
++    onAgentReference,
+     cursorIndex,
+     setUserInput,
+     serverId,
+@@ -545,6 +571,10 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
+     pluginClientSlashCommands = [],
+   } = input;
+ 
++  const { profiles, isSupported: profilesSupported } = useAgentProfiles(
++    inlineAgents ? serverId : null,
++  );
++
+   const activeCommand = useMemo(
+     () =>
+       findActiveCommand({
+@@ -594,12 +624,14 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
+   const isConnected = useHostRuntimeIsConnected(serverId);
+ 
+   const mode = resolveAutocompleteMode({ showFileAutocomplete, showCommandAutocomplete });
+-  const canShowAutocomplete = resolveAutocompleteIsVisible({
+-    mode,
+-    canLoadCommands,
+-    serverId,
+-    autocompleteCwd,
+-  });
++  const canShowAutocomplete =
++    (mode === "file" && inlineAgents && Boolean(serverId)) ||
++    resolveAutocompleteIsVisible({
++      mode,
++      canLoadCommands,
++      serverId,
++      autocompleteCwd,
++    });
+ 
+   const commandsQuery = useAutocompleteCommands({
+     serverId,
+@@ -682,6 +714,8 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
+         pluginNames,
+         activeCommand,
+         fileSuggestions: fileSuggestionsQuery.data ?? [],
++        profiles: inlineAgents && profilesSupported ? (profiles ?? []) : [],
++        serverId,
+         isDraftContext,
+         mode,
+         t,
+@@ -689,7 +723,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
+     if (mode === "file") {
+       return resolveFileMenu({
+         options: buildOptions,
+-        isPending: fileSuggestionsQuery.isPending,
++        isPending: autocompleteCwd.length > 0 && fileSuggestionsQuery.isPending,
+         isLoading: fileSuggestionsQuery.isLoading,
+         error: fileSuggestionsQuery.error,
+         t,
+@@ -712,6 +746,11 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
+     commandsQuery.commands,
+     commandsQuery.error,
+     commandsState,
++    autocompleteCwd,
++    profiles,
++    profilesSupported,
++    inlineAgents,
++    serverId,
+     fileSuggestionsQuery.data,
+     fileSuggestionsQuery.error,
+     fileSuggestionsQuery.isLoading,
+@@ -736,6 +775,25 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
+         activeCommand,
+         activeFileMention,
+       });
++      if (selected.type === "agent_profile") {
++        if (
++          !inlineAgents ||
++          !current.fileMention ||
++          !profiles?.some((p) => p.id === selected.profile.id)
++        )
++          return;
++        const { start, end } = current.fileMention;
++        const { id, name, provider, icon, color } = selected.profile;
++        const nextInput = current.text.slice(0, start) + name + " " + current.text.slice(end);
++        const caret = start + name.length + 1;
++        setUserInput(nextInput, { start: caret, end: caret });
++        onAgentReference?.(
++          { profileId: id, name, provider, icon, color, start, end: start + name.length },
++          nextInput,
++        );
++        onAutocompleteApplied?.();
++        return;
++      }
+       if (selected.type === "workspace_entry") {
+         if (!current.fileMention) return;
+         const nextInput = applyFileMentionReplacement({
+@@ -774,6 +832,9 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
+       onAutocompleteApplied?.();
+     },
+     [
++      inlineAgents,
++      profiles,
++      onAgentReference,
+       canExecuteClientSlashCommand,
+       onAutocompleteApplied,
+       onClientSlashCommand,
+diff --git a/packages/app/src/plugins/composer-enhancement.ts b/packages/app/src/plugins/composer-enhancement.ts
+index 0abb68cf40a4871d01337787188f98e2c3e46311..b318d47892352d73d02e3a75ffc68c2911888a93 100644
+--- a/packages/app/src/plugins/composer-enhancement.ts
++++ b/packages/app/src/plugins/composer-enhancement.ts
+@@ -4,9 +4,10 @@ import { useInstalledPlugin } from "./registry";
+ import { useDeviceSettings } from "./settings/use-settings";
+ 
+ const PLUGIN_ID = "composer-enhancement";
+-const DISABLED: ComposerEnhancementPreferences = { inlineSkills: false, inlineImages: false };
++type Enhancement = ComposerEnhancementPreferences & { inlineAgents: boolean };
++const DISABLED: Enhancement = { inlineSkills: false, inlineImages: false, inlineAgents: false };
+ 
+-export function useComposerEnhancement(serverId: string): ComposerEnhancementPreferences {
++export function useComposerEnhancement(serverId: string): Enhancement {
+   const plugin = useInstalledPlugin(serverId, PLUGIN_ID);
+   const definition = getIsElectronMac() ? plugin?.composerEnhancements?.[0] : undefined;
+   const settings = useDeviceSettings(PLUGIN_ID, definition);
+@@ -14,6 +15,7 @@ export function useComposerEnhancement(serverId: string): ComposerEnhancementPre
+   const values = definition.schema.safeParse(settings.values);
+   if (!values.success) return DISABLED;
+   return {
++    inlineAgents: true,
+     inlineSkills: values.data.inlineSkills === true,
+     inlineImages: values.data.inlineImages === true,
+   };
+diff --git a/packages/app/src/screens/new-workspace-screen.tsx b/packages/app/src/screens/new-workspace-screen.tsx
+index 7e25f6b2118cdfe537ea9ab3dfaa2c603e7f4c3d..bf5bb29392c3af554323e209899a8bc972212da3 100644
+--- a/packages/app/src/screens/new-workspace-screen.tsx
++++ b/packages/app/src/screens/new-workspace-screen.tsx
+@@ -1,3 +1,5 @@
++import { saveSentAgents } from "@/composer/references/sent-agents";
++import { createUserMessage } from "@/types/stream";
+ import { useAddHost } from "@/hosts/add-host";
+ import type { CreateWorkspaceRequestOptions } from "@getpaseo/client/internal/daemon-client";
+ import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/messages";
+@@ -583,6 +585,16 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
+       },
+     });
+     if (!agent) throw new Error("Workspace creation returned no agent");
++    saveSentAgents(
++      serverId,
++      agent.id,
++      createUserMessage({
++        clientMessageId: initialAgent.clientMessageId,
++        text,
++        timestamp: new Date(),
++        agentReferences: payload.agentReferences,
++      }),
++    );
+     return agent;
+   };
+   // A retry after a failed agent start belongs to the ready workspace's draft, not to this creation.
+diff --git a/packages/app/src/stores/draft-store/state.ts b/packages/app/src/stores/draft-store/state.ts
+index 95d59e3e91463d4fc96ecb435dbedd371ffd98ef..a082def4512fc48b2e2b62dc96c16555538fca86 100644
+--- a/packages/app/src/stores/draft-store/state.ts
++++ b/packages/app/src/stores/draft-store/state.ts
+@@ -1,3 +1,8 @@
++import {
++  AgentReferenceSchema,
++  mapAgentReferences,
++  type AgentReference,
++} from "@/composer/references/agent-reference";
+ import {
+   NEW_WORKSPACE_PICKER_ATTACHMENT_OWNER,
+   type AttachmentMetadata,
+@@ -22,6 +27,7 @@ export interface LegacyDraftImage {
+ export type PersistedDraftImage = AttachmentMetadata | LegacyDraftImage;
+ 
+ export interface DraftInput {
++  agentReferences?: AgentReference[];
+   text: string;
+   attachments: UserComposerAttachment[];
+ }
+@@ -52,7 +58,19 @@ export function editDraftRecordText(
+         )
+       : [];
+   return {
+-    input: { text, attachments },
++    input: {
++      text,
++      attachments,
++      ...(record?.lifecycle === "active" && record.input.agentReferences
++        ? {
++            agentReferences: mapAgentReferences(
++              record.input.text,
++              text,
++              record.input.agentReferences,
++            ),
++          }
++        : {}),
++    },
+     lifecycle: text.length > 0 || attachments.length > 0 ? "active" : "abandoned",
+     updatedAt: now,
+     version: (record?.version ?? 0) + 1,
+@@ -136,6 +154,7 @@ export const UserComposerAttachmentSchema: z.ZodType<UserComposerAttachment> = z
+   ],
+ );
+ export const CanonicalDraftInputSchema = z.strictObject({
++  agentReferences: z.array(AgentReferenceSchema).optional(),
+   text: z.string(),
+   attachments: z.array(UserComposerAttachmentSchema),
+   // COMPAT(draft-cwd): accept legacy persisted drafts that include cwd. Stop accepting after 2026-11-09.
+@@ -218,6 +237,7 @@ export function toDraftInputIfReady(
+   }
+   return {
+     text: record.input.text,
++    ...(record.input.agentReferences ? { agentReferences: record.input.agentReferences } : {}),
+     attachments: record.input.attachments.map(normalizeComposerAttachment),
+   };
+ }
+diff --git a/packages/app/src/types/stream.ts b/packages/app/src/types/stream.ts
+index 9e65e348ec5ca8842420c1a68a412825386cb552..ffa259bc9ce3b6eed7e7a678b6a982c6583dfd55 100644
+--- a/packages/app/src/types/stream.ts
++++ b/packages/app/src/types/stream.ts
+@@ -1,3 +1,4 @@
++import type { AgentReference } from "@/composer/references/agent-reference";
+ import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+ import type {
+   AgentMetric,
+@@ -97,6 +98,7 @@ export interface UserMessageImageAttachment extends AttachmentMetadata {
+ }
+ 
+ export interface UserMessageItem {
++  agentReferences?: AgentReference[];
+   /** Attribution added by presentation for received agent messages. */
+   sender?: AgentMessage["sender"];
+   kind: "user_message";
+@@ -112,6 +114,7 @@ export interface UserMessageItem {
+ }
+ 
+ export interface UserMessageInput {
++  agentReferences?: AgentReference[];
+   id?: string;
+   clientMessageId?: string;
+   messageId?: string;
+@@ -136,6 +139,7 @@ export function createUserMessage(input: UserMessageInput): UserMessageItem {
+     ...(input.turnId ? { turnId: input.turnId } : {}),
+     ...(input.timelineCursor ? { timelineCursor: input.timelineCursor } : {}),
+     text: input.text,
++    ...(input.agentReferences?.length ? { agentReferences: input.agentReferences } : {}),
+     timestamp: input.timestamp,
+     ...(input.images && input.images.length > 0 ? { images: input.images } : {}),
+     ...(input.attachments && input.attachments.length > 0

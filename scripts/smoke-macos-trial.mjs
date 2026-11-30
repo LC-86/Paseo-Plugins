@@ -27,6 +27,7 @@ const daemonHome = path.join(profile, "paseo-home");
 const bundledCli = path.join(resources, "bin/paseo");
 const pluginId = "composer-enhancement";
 const pluginSource = path.join(resources, "composer-enhancement-plugin");
+const testSentReferences = process.env.PASEO_TEST_SENT_REFERENCES === "1";
 
 async function getLocalPort() {
   const socket = createServer();
@@ -57,6 +58,59 @@ let exited;
 let browser;
 let page;
 
+async function startReferenceFixtureDaemon() {
+  const asset = (...parts) => path.join(resources, ...parts);
+  const server = (...parts) => asset("app.asar", "node_modules", "@getpaseo", "server", ...parts);
+  const helper = path.resolve(
+    appPath,
+    "Contents/Frameworks",
+    appName + " Helper.app",
+    "Contents/MacOS",
+    appName + " Helper",
+  );
+  const launch = path.join(otherHome, "launch-fixture.cjs");
+  const invocation = {
+    home: daemonHome,
+    command: helper,
+    args: [
+      asset("app.asar.unpacked", "dist", "daemon", "node-entrypoint-runner.js"),
+      "node-script",
+      server("dist", "scripts", "supervisor-entrypoint.js"),
+    ],
+    mode: "managed",
+    desktopManaged: true,
+    timeoutMs: 30_000,
+  };
+  await writeFile(
+    launch,
+    [
+      'const { pathToFileURL } = require("node:url");',
+      "import(pathToFileURL(" +
+        JSON.stringify(server("dist", "server", "server", "daemon-instance.js")) +
+        ").href)",
+      "  .then(({ startDaemonInstance }) => startDaemonInstance({",
+      "    ..." + JSON.stringify(invocation) + ", env: process.env,",
+      "  }))",
+      "  .catch((err) => { console.error(err); process.exitCode = 1; });",
+    ].join("\n"),
+  );
+  await run(helper, [launch], {
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: "1",
+      PASEO_NODE_ENV: "development",
+      PASEO_HOME: daemonHome,
+      PASEO_CLI: bundledCli,
+    },
+  });
+}
+
+async function expectLoadedThumbnail(chip) {
+  await expect
+    .poll(() => chip.locator("img").evaluate((image) => image.complete && image.naturalWidth > 0))
+    .toBe(true);
+}
+
 try {
   const coldStart = await cli("daemon", "start", "--timeout", "30");
   assert.equal(coldStart.action, "started");
@@ -66,6 +120,7 @@ try {
   assert.notEqual(coldStart.listen, "127.0.0.1:6768");
   assert.equal((await cli("daemon", "config", "get", "daemon.relay.enabled")).value, false);
   await cli("daemon", "stop");
+  if (testSentReferences) await startReferenceFixtureDaemon();
 
   child = spawn(
     path.resolve(appPath, "Contents/MacOS", appName),
@@ -168,35 +223,138 @@ try {
   const workspaceSegment = /^[A-Za-z0-9._~-]+$/.test(workspaceId)
     ? workspaceId
     : `b64_${Buffer.from(workspaceId).toString("base64url")}`;
-  await page.goto(`paseo://app/h/${encodeURIComponent(serverId)}/workspace/${workspaceSegment}`);
-  await page.getByTestId("workspace-new-tab-button").filter({ visible: true }).first().click();
-  await page.getByTestId("workspace-new-tab-menu-agent").filter({ visible: true }).first().click();
+  const workspaceUrl = `paseo://app/h/${encodeURIComponent(serverId)}/workspace/${workspaceSegment}`;
+  if (testSentReferences) {
+    // Advertise one fixture skill while keeping sends and timeline history on the mock daemon.
+    await page.routeWebSocket(
+      (url) => url.pathname === "/ws",
+      (socket) => {
+        const server = socket.connectToServer();
+        server.onMessage((frame) => {
+          if (typeof frame === "string") {
+            try {
+              const envelope = JSON.parse(frame);
+              const response = envelope.message;
+              if (response?.type === "list_commands_response" && !response.payload.error) {
+                response.payload.commands.push({
+                  name: "ask-matt",
+                  description: "Fixture skill",
+                  argumentHint: "",
+                  kind: "skill",
+                });
+                socket.send(JSON.stringify(envelope));
+                return;
+              }
+            } catch {
+              // Forward all unrelated transport frames unchanged.
+            }
+          }
+          socket.send(frame);
+        });
+      },
+    );
+    const { agentId } = await cli(
+      "run",
+      "Seed the preview conversation",
+      "--provider",
+      "mock/e2e-fast-stream",
+      "--workspace",
+      workspaceId,
+      "--title",
+      "Composer preview",
+    );
+    await page.goto(`${workspaceUrl}?open=${encodeURIComponent("agent:" + agentId)}`);
+  } else {
+    await page.goto(workspaceUrl);
+    await page.getByTestId("workspace-new-tab-button").filter({ visible: true }).first().click();
+    await page
+      .getByTestId("workspace-new-tab-menu-agent")
+      .filter({ visible: true })
+      .first()
+      .click();
+  }
   const composer = page.locator("[data-composer-input]:visible").first();
   await expect(composer).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
-  await composer.fill("before after");
-  for (const _ of "after") await composer.press("ArrowLeft");
+  const prefix = testSentReferences ? "/ask-matt 请查看这张图 " : "before ";
+  const suffix = testSentReferences ? " 并说明问题" : "after";
+  await composer.fill(prefix + suffix);
+  if (testSentReferences) {
+    await expect(composer.locator("[data-inline-skill]")).toHaveText("ask-matt");
+  }
+  for (const _ of suffix) await composer.press("ArrowLeft");
 
-  const handled = await composer.evaluate((element) => {
-    const bytes = Uint8Array.from(
-      atob(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-      ),
-      (character) => character.charCodeAt(0),
-    );
-    const clipboardData = new DataTransfer();
-    clipboardData.items.add(new File([bytes], "trial.png", { type: "image/png" }));
-    const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
-    element.dispatchEvent(event);
-    return event.defaultPrevented;
-  });
+  const handled = await composer.evaluate(
+    (element, { thumbnailData, fileName }) => {
+      const bytes = Uint8Array.from(atob(thumbnailData), (character) => character.charCodeAt(0));
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([bytes], fileName, { type: "image/png" }));
+      const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    },
+    {
+      thumbnailData:
+        "iVBORw0KGgoAAAANSUhEUgAAADAAAAAkCAIAAABAJy5dAAAAyklEQVR4nO3OsQ0CQQxE0W2HCijg+qABckR8nZASXUNUAQVwEhJCp8P2zNreDVb64Yz0yvJ4dlVpLhig3kCv+/G3xqCNxmIKBO1qVFMUSNDIpgEaoF5Bskl48aBpXjiTfCFBq+YTalL3DOirMZqgYNBG427CQLsaXxMAEjSOJitI1XiZTCCjxsWkgyBNvUkBEZpKkwSiNTWmcrmdiQ7XU1AMKE7DgEI1MChag4ESNAAoR2MFpWlMoEyNDkrWKKB8jQRqovkLaqVZewNvUwxIMCl60wAAAABJRU5ErkJggg==",
+      fileName: "image.png",
+    },
+  );
   assert.ok(handled);
   const image = composer.getByTestId("composer-inline-image");
-  await expect(composer).toHaveText(/before .*trial\.png.*after/);
-  await expect(image).toContainText(/trial\.png · \d+ B/);
+  await expect(composer).toHaveText(
+    testSentReferences ? /请查看这张图 .*image\.png.*并说明问题/ : /before .*image\.png.*after/,
+  );
+  await expect(image).toContainText(/image\.png · \d+ B/);
+  if (testSentReferences) await expectLoadedThumbnail(image);
   const thumbnail = page.getByRole("button", { name: /^(Open image attachment|打开图片附件)$/ });
   await expect(thumbnail).toHaveCount(1);
   await page.screenshot({ path: path.join(artifacts, "composer-trial-inline-image.png") });
-  await image.getByRole("button").click();
+  if (testSentReferences) {
+    await composer.press("Enter");
+    const row = page.getByTestId("user-message").filter({ hasText: "请查看这张图" });
+    const skill = row.getByTestId("sent-inline-skill");
+    const sentImage = row.getByTestId("sent-inline-image");
+    const assertSentReferences = async () => {
+      await expect(row).toHaveText(/ask-matt 请查看这张图 .*image\.png.*并说明问题/);
+      await expect(row).toHaveAttribute("aria-busy", "false");
+      await expect(skill).toHaveText("ask-matt");
+      await expect(skill.locator("svg")).toBeVisible();
+      await expect(skill).toHaveCSS("color", "rgb(146, 81, 171)");
+      await expect(sentImage).toHaveCSS("background-color", "rgb(255, 240, 226)");
+      await expect(sentImage).toHaveCSS("color", "rgb(25, 91, 132)");
+      await expectLoadedThumbnail(sentImage);
+      const bounds = await sentImage.locator("img").boundingBox();
+      assert.ok(bounds && bounds.width >= 10 && bounds.width < 22);
+      await expect(
+        row.getByRole("button", { name: /^(Open image attachment|打开图片附件)$/ }),
+      ).toHaveCount(0);
+    };
+    await assertSentReferences();
+    await page.reload();
+    await assertSentReferences();
+    const messageBody = row.locator("[data-message-text]");
+    await expect
+      .poll(async () => {
+        await messageBody.evaluate((element) => element.scrollIntoView({ block: "center" }));
+        return messageBody.evaluate((element) => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+          return element.contains(hit);
+        });
+      })
+      .toBe(true);
+    const body = await messageBody.boundingBox();
+    assert.ok(body && body.y > 24);
+    await page.screenshot({
+      path: path.join(artifacts, "composer-trial-sent-references.png"),
+      clip: { x: body.x - 26, y: body.y - 26, width: body.width + 52, height: body.height + 52 },
+    });
+    await sentImage.click();
+    await expect(page.getByTestId("attachment-lightbox")).toBeVisible();
+    await page.getByTestId("attachment-lightbox-close").click();
+    await composer.fill("before after");
+  } else {
+    await image.getByRole("button").click();
+  }
   await expect(thumbnail).toHaveCount(0);
   await expect(composer).toHaveText("before after");
   await composer.press("Meta+ArrowRight");

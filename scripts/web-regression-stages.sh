@@ -1,42 +1,67 @@
 #!/usr/bin/env bash
-# 在 ai-test Docker 容器内按「依赖安装 → 浏览器预检 → 用例执行」顺序运行。
-# 由 scripts/web-regression.sh 传入；各阶段命令可用 WEB_REGRESSION_* 覆盖（仅供验证入口本身）。
+# 在 ai-test Docker 容器内按「依赖安装 → 浏览器预检 → 用例执行」运行，工作目录为被测源码根。
+# 阶段命令是正式入口的一部分，不接受环境变量替换。
 set -uo pipefail
-
-app_dir=${WEB_REGRESSION_APP_DIR:-packages/app}
-install_cmd=${WEB_REGRESSION_INSTALL_CMD:-npm ci --no-audit --no-fund && npm run build:app-deps}
-browser_install_cmd=${WEB_REGRESSION_BROWSER_INSTALL_CMD:-npx --no-install playwright install chromium}
-suite_cmd=${WEB_REGRESSION_SUITE_CMD:-npm run test:e2e --workspace=@getpaseo/app -- --workers=1 --retries=0 e2e/browser/agent-message-submission.spec.ts e2e/browser/composer-*.spec.ts}
-override=${WEB_REGRESSION_PREFLIGHT_EXECUTABLE_OVERRIDE:-}
 
 log() { echo "[web-regression] $*"; }
 
-stage() {
-  local name=$1 label=$2
-  shift 2
-  log "stage=$name start ($label)"
-  bash -c "$1"
-  local code=$?
-  if [[ $code != 0 ]]; then
-    log "stage=$name FAILED exit=$code"
-    return "$code"
-  fi
-  log "stage=$name ok"
+export_artifacts() {
+  local dest=${AI_TEST_ARTIFACTS:-}
+  [[ -n $dest ]] || return 0
+  cp -R packages/app/test-results "$dest/" 2>/dev/null || true
+  cat /sys/fs/cgroup/memory.peak > "$dest/memory-peak.txt" 2>/dev/null || true
+  cat /sys/fs/cgroup/memory.events > "$dest/memory-events.txt" 2>/dev/null || true
+}
+trap export_artifacts EXIT
+
+# 每 10 秒记录进程内存与 cgroup 用量，OOM（exit 137）时可定位占用者。
+sample_memory() {
+  local dest=${AI_TEST_ARTIFACTS:-}
+  [[ -n $dest ]] || return 0
+  while sleep 10; do
+    {
+      echo "== $(date +%T) cgroup=$(cat /sys/fs/cgroup/memory.current 2>/dev/null) anon=$(awk '/^anon /{print $2}' /sys/fs/cgroup/memory.stat 2>/dev/null)"
+      ps -eo pid,rss,args --sort=-rss 2>/dev/null | head -8 | cut -c1-160
+    } >> "$dest/process-memory.log"
+  done
+}
+sample_memory &
+sampler=$!
+trap 'kill $sampler 2>/dev/null; export_artifacts' EXIT
+
+install_stage() {
+  # ai-test 工作区不含 .git，而上游 prepare 脚本 (lefthook install) 需要 git 仓库。
+  git init -q &&
+    npm ci --no-audit --no-fund &&
+    npm run build:server &&
+    npm run build:app-deps &&
+    limit_metro_workers
 }
 
-preflight() {
-  cd "$app_dir" || return 1
-  log "playwright version: $(npx --no-install playwright --version)"
-  bash -c "$browser_install_cmd" || return 1
-  if [[ -n $override ]]; then
-    log "WARNING: 反例验证：预检使用覆盖的浏览器可执行文件 $override"
-  fi
-  # 实际启动并加载页面，而不是检查文件或版本字符串。
-  WEB_REGRESSION_EXE=$override node -e '
+# 默认 3g 容器预算下，Metro 按宿主核数（16）启动转换进程，预热后常驻并与 daemon、
+# 浏览器一同触发 cgroup OOM（run 20261201-010316-00c178，exit 137）。只在一次性工作区
+# 副本中把 Metro 限为 1 个 worker，不改变被测产品代码与共享预算。
+limit_metro_workers() {
+  local cfg=packages/app/metro.config.cjs
+  node -e '
+    const fs = require("fs");
+    const file = process.argv[1];
+    const text = fs.readFileSync(file, "utf8");
+    const next = text.replace(/^module\.exports = config;$/m, "config.maxWorkers = 1;\nmodule.exports = config;");
+    if (next === text) process.exit(1);
+    fs.writeFileSync(file, next);
+  ' "$cfg"
+}
+
+preflight_stage() {
+  cd packages/app || return 1
+  log "playwright $(npx --no-install playwright --version)"
+  npx --no-install playwright install chromium || return 1
+  # 实际启动并加载页面，不以版本字符串或文件存在代替。
+  node -e '
     const { chromium } = require("playwright");
     (async () => {
-      const exe = process.env.WEB_REGRESSION_EXE || undefined;
-      const browser = await chromium.launch({ executablePath: exe });
+      const browser = await chromium.launch();
       const page = await browser.newPage();
       await page.goto("data:text/html,<title>preflight</title>");
       const title = await page.title();
@@ -47,13 +72,22 @@ preflight() {
   '
 }
 
-stage install "npm ci 及依赖构建" "$install_cmd" || {
-  log "依赖安装失败，未执行浏览器预检与用例"
-  exit 1
+# Playwright 位置参数是对文件路径的正则（不是 shell glob）。
+suite_stage() {
+  npm run test:e2e --workspace=@getpaseo/app -- --workers=1 --retries=0 \
+    'e2e/browser/(agent-message-submission|composer-attachments|composer-autocomplete)\.spec\.ts$'
 }
 
+log "stage=install start (npm ci, build:server, build:app-deps)"
+if ! (install_stage); then
+  log "stage=install FAILED"
+  log "依赖安装失败，未执行浏览器预检与用例"
+  exit 1
+fi
+log "stage=install ok"
+
 log "stage=preflight start (安装并启动锁定 Playwright 配套 Chromium)"
-if ! (preflight); then
+if ! (preflight_stage); then
   log "stage=preflight FAILED"
   log "预检失败，未执行用例"
   exit 1
@@ -61,7 +95,7 @@ fi
 log "stage=preflight ok"
 
 log "stage=suite start (用例执行, 1 worker, 0 retries)"
-bash -c "$suite_cmd"
+suite_stage
 code=$?
 if [[ $code != 0 ]]; then
   log "stage=suite FAILED exit=$code"

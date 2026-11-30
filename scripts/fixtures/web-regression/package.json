@@ -1,5 +1,0 @@
-{
-  "name": "web-regression-fixture",
-  "private": true,
-  "workspaces": ["packages/app"]
-}

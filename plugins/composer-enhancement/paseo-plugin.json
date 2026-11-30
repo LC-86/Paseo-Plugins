@@ -1,0 +1,6 @@
+{
+  "id": "composer-enhancement",
+  "name": "Composer Enhancement",
+  "description": "Inline skill and image references for the Paseo macOS trial.",
+  "requirements": { "paseo": "0.18.1" }
+}

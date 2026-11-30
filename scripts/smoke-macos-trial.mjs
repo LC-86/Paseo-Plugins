@@ -59,6 +59,7 @@ const child = spawn(
 );
 const exited = once(child, "exit");
 let browser;
+let page;
 
 try {
   await expect
@@ -74,7 +75,7 @@ try {
     .toBe(true);
   browser = await chromium.connectOverCDP(endpoint);
   const [context] = browser.contexts();
-  const page = context.pages()[0] ?? (await context.waitForEvent("page"));
+  page = context.pages()[0] ?? (await context.waitForEvent("page"));
   await page.waitForFunction(() => window.paseoDesktop?.platform === "darwin");
 
   const status = () => page.evaluate(() => window.paseoDesktop.invoke("desktop_daemon_status"));
@@ -88,6 +89,10 @@ try {
   assert.notEqual(listen, "127.0.0.1:6767");
   assert.notEqual(listen, "127.0.0.1:6768");
   assert.equal((await cli("daemon", "config", "get", "daemon.relay.enabled")).value, false);
+
+  const onboarding = page.getByTestId("onboarding-modal").getByRole("dialog");
+  await onboarding.getByRole("button", { name: /^(Skip setup|跳过设置)$/ }).click();
+  await expect(onboarding).toHaveCount(0);
 
   const gallery = `paseo://app/settings/hosts/${encodeURIComponent(serverId)}/plugins`;
   await page.goto(gallery);
@@ -127,6 +132,11 @@ try {
   assert.equal(await readFile(otherConfig, "utf8"), sentinel);
   await assert.rejects(readFile(path.join(otherHome, "paseo.pid")), { code: "ENOENT" });
   console.log("Trial daemon, bundled plugin installation, and display settings verified.");
+} catch (error) {
+  await page
+    ?.screenshot({ path: path.join(artifacts, "composer-trial-failure.png") })
+    .catch(() => {});
+  throw error;
 } finally {
   await browser?.close().catch(() => {});
   if (child.exitCode === null && child.signalCode === null) {

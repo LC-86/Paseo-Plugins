@@ -4,7 +4,7 @@
 
 ## 输入框增强试用版
 
-「Paseo Composer Trial」提供行内技能和图片引用。试用版使用独立应用标识、设备偏好和本机 daemon，数据位于 `~/Library/Application Support/Paseo Composer Trial/`。
+「Paseo Composer Trial」提供行内智能体配置、技能和图片引用。试用版使用独立应用标识、设备偏好和本机 daemon，数据位于 `~/Library/Application Support/Paseo Composer Trial/`。
 
 ### 构建和安装
 
@@ -16,19 +16,20 @@
 
 1. 打开脚本输出位置的 `Paseo Composer Trial.app`。首次启动时按提示完成或跳过设置。
 2. 在试用版的「设置 → 插件 → 更多操作 → 从来源安装」中，粘贴应用包内 `Contents/Resources/composer-enhancement-plugin` 目录的绝对路径。
-3. 切换到「已安装」，打开 **Composer Enhancement**，分别设置行内技能和行内图片。插件行上的开关控制整体启停。
+3. 切换到「已安装」，打开 **Composer Enhancement**，分别设置行内智能体引用、行内技能和行内图片。插件行上的开关控制整体启停。
 
 从终端操作试用版时，请直接运行应用包内的 `Contents/Resources/bin/paseo`。它默认连接试用版自己的 daemon。
 
 ### 试用
 
-- 用 `/` 或 `$` 选择当前 Agent 的技能。用 `@` 搜工作区文件。
+- 用 `/` 或 `$` 选择当前 Agent 的技能。用 `@` 搜当前主机的智能体配置或工作区文件；两类候选分组显示。
+- 仅明确选择的配置显示其名称、图标和颜色，可与技能、图片及普通文字混排。普通手输名称仍是普通文字。智能体引用只改善选择和显示，不是新的任务派发指令，也不限制主代理选择其他角色。
 - 在草稿里的不同位置粘贴、选择或拖入图片。正文和上方缩略图都可以删除相应图片。
-- 带着现有草稿分别切换两项增强，再停用插件，检查正文和待发送附件。
+- 带着现有草稿分别切换三项增强，再停用插件，检查正文和待发送附件。关闭智能体增强后引用回到可读普通文字，仍可编辑、发送，不取消运行中的任务。
 
-验收细节和反馈入口见 [规格 #1](https://github.com/LC-86/Paseo-Plugins/issues/1)。
+验收细节和反馈入口见 [规格 #1](https://github.com/LC-86/Paseo-Plugins/issues/1) 和 [Agent 配置引用规格 #9](https://github.com/LC-86/Paseo-Plugins/issues/9)。本轮实际结果与交付限制见 [#12 验证记录](docs/verification/issue-12.md)。
 
-改动涉及输入框和已发送消息时，用同一条含技能、两张图片和中文标点的消息验收两个界面。脚本通过 `ai-test` 在隔离 macOS 环境运行，输出输入框和发送后的配对截图，并检查刷新后的图片位置。
+改动涉及输入框和已发送消息时，用同一条含多个智能体引用、技能、两张图片和中文标点的消息验收两个界面。脚本通过 `ai-test` 在隔离 macOS 环境运行，输出浅色、深色和窄窗口下输入框、发送后和刷新后的配对截图，并检查原生图片恢复。
 
 ```bash
 node scripts/macos-evidence.mjs verify references "/path/to/Paseo Composer Trial.app"

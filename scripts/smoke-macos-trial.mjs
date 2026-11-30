@@ -182,6 +182,16 @@ try {
   await row.click();
   const skills = page.getByTestId("composer-enhancement-inline-skills").getByRole("switch");
   const images = page.getByTestId("composer-enhancement-inline-images").getByRole("switch");
+  const agents = page.getByTestId("composer-enhancement-inline-agents").getByRole("switch");
+  await expect(agents).toBeChecked();
+  await agents.click();
+  await expect(agents).not.toBeChecked();
+  await expect(skills).toBeChecked();
+  await expect(images).toBeChecked();
+  await page.reload();
+  await expect(agents).not.toBeChecked();
+  await agents.click();
+  await expect(agents).toBeChecked();
   await expect(skills).toBeChecked();
   await expect(images).toBeChecked();
   await skills.click();
@@ -199,6 +209,7 @@ try {
   await images.click();
   await expect(images).toBeChecked();
 
+  const pluginSettingsRoute = page.url();
   const project = path.join(otherHome, "composer-fixture");
   await mkdir(project);
   await run("git", ["init", "-q", project]);
@@ -227,6 +238,22 @@ try {
     : `b64_${Buffer.from(workspaceId).toString("base64url")}`;
   const workspaceUrl = `paseo://app/h/${encodeURIComponent(serverId)}/workspace/${workspaceSegment}`;
   if (testSentReferences) {
+    await cli(
+      "daemon",
+      "config",
+      "set",
+      "daemon.agentProfiles",
+      JSON.stringify([
+        {
+          id: "trial-investigator",
+          name: "代码调查员",
+          provider: "codex",
+          icon: "search",
+          color: "blue",
+        },
+        { id: "trial-reviewer", name: "审核员", provider: "codex", icon: "code", color: "red" },
+      ]),
+    );
     // Advertise one fixture skill while keeping sends and timeline history on the mock daemon.
     await page.routeWebSocket(
       (url) => url.pathname === "/ws",
@@ -277,9 +304,49 @@ try {
   }
   const composer = page.locator("[data-composer-input]:visible").first();
   await expect(composer).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
+  if (testSentReferences) {
+    const composerRoute = page.url();
+    await page.goto(pluginSettingsRoute);
+    await skills.click();
+    await images.click();
+    await expect(skills).not.toBeChecked();
+    await expect(images).not.toBeChecked();
+    await expect(agents).toBeChecked();
+    await page.goto(composerRoute);
+    await composer.fill("@代码");
+    await page.getByTestId("composer-autocomplete-popover").getByText("代码调查员", { exact: true }).click();
+    await expect(composer.locator("[data-inline-agent]")).toHaveText("代码调查员");
+    await composer.press("Backspace");
+    await composer.press("Backspace");
+    await expect(composer.locator("[data-inline-agent]")).toHaveCount(0);
+    await composer.press("Meta+z");
+    await expect(composer.locator("[data-inline-agent]")).toHaveText("代码调查员");
+    await composer.press("Meta+Shift+z");
+    await expect(composer.locator("[data-inline-agent]")).toHaveCount(0);
+    await composer.press("Meta+z");
+    await expect(composer.locator("[data-inline-agent]")).toHaveText("代码调查员");
+    await page.screenshot({ path: path.join(artifacts, "agent-only-last-reference-undo.png") });
+    await composer.fill("");
+    await page.goto(pluginSettingsRoute);
+    await skills.click();
+    await images.click();
+    await expect(skills).toBeChecked();
+    await expect(images).toBeChecked();
+    await page.goto(composerRoute);
+  }
   const prefix = testSentReferences ? "/ask-matt 请查看两张图" : "before ";
   const suffix = testSentReferences ? "；再比较差异" : "after";
-  await composer.fill(prefix + suffix);
+  if (testSentReferences) {
+    const menu = page.getByTestId("composer-autocomplete-popover");
+    await composer.fill("@代码");
+    await menu.getByText("代码调查员", { exact: true }).click();
+    await page.keyboard.insertText("调查， @审核");
+    await menu.getByText("审核员", { exact: true }).click();
+    await page.keyboard.insertText("检查； " + prefix + suffix);
+    await expect(composer.locator("[data-inline-agent]")).toHaveText(["代码调查员", "审核员"]);
+  } else {
+    await composer.fill(prefix + suffix);
+  }
   if (testSentReferences) {
     await expect(composer.locator("[data-inline-skill]")).toHaveText("ask-matt");
   }
@@ -346,10 +413,44 @@ try {
     await expect(image).toHaveCSS("color", "rgb(0, 87, 229)");
     await expect(image).toHaveCSS("background-color", "rgb(237, 245, 255)");
   }
+  const captureAgentReferences = async (stage, surface, references) => {
+    for (const [variant, colorScheme, width] of [
+      ["light", "light", 1100],
+      ["dark", "dark", 1100],
+      ["narrow", "light", 430],
+    ]) {
+      await page.setViewportSize({ width, height: 820 });
+      await page.emulateMedia({ colorScheme });
+      await expect(references).toHaveText(["代码调查员", "审核员"]);
+      await expect(references.nth(0).locator("svg")).toBeVisible();
+      await expect(references.nth(1).locator("svg")).toBeVisible();
+      const colors = await references.evaluateAll((nodes) =>
+        nodes.map((node) => getComputedStyle(node).color),
+      );
+      assert.notEqual(colors[0], colors[1], "Profiles retain independent colors");
+      const pictureRefs = surface.getByTestId(
+        stage === "draft" ? "composer-inline-image" : "sent-inline-image",
+      );
+      await expect(pictureRefs).toHaveCount(2);
+      await expectLoadedThumbnail(pictureRefs.nth(0));
+      await expectLoadedThumbnail(pictureRefs.nth(1));
+      await surface.evaluate((element) => element.scrollIntoView({ block: "center" }));
+      await expect(references.nth(0)).toBeInViewport();
+      await expect(references.nth(1)).toBeInViewport();
+      await expect(pictureRefs.nth(0)).toBeInViewport();
+      await expect(pictureRefs.nth(1)).toBeInViewport();
+      await page.screenshot({
+        path: path.join(artifacts, `agent-references-${stage}-${variant}.png`),
+      });
+    }
+    await page.setViewportSize({ width: 1100, height: 820 });
+    await page.emulateMedia({ colorScheme: "light" });
+  };
   const thumbnail = page.getByRole("button", { name: /^(Open image attachment|打开图片附件)$/ });
   await expect(thumbnail).toHaveCount(testSentReferences ? 2 : 1);
   await page.screenshot({ path: path.join(artifacts, "composer-trial-inline-image.png") });
   if (testSentReferences) {
+    await captureAgentReferences("draft", composer, composer.locator("[data-inline-agent]"));
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(image).toHaveCSS("color", "rgb(121, 180, 255)");
     await expect(image).toHaveCSS("background-color", "rgb(25, 43, 68)");
@@ -404,8 +505,10 @@ try {
       ).toHaveCount(0);
     };
     await assertSentReferences();
+    await captureAgentReferences("sent", row, row.getByTestId("sent-inline-agent"));
     await page.reload();
     await assertSentReferences();
+    await captureAgentReferences("restored", row, row.getByTestId("sent-inline-agent"));
     const messageBody = row.locator("[data-message-text]");
     await expect
       .poll(async () => {

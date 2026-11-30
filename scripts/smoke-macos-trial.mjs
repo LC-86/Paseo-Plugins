@@ -209,6 +209,7 @@ try {
   await images.click();
   await expect(images).toBeChecked();
 
+  const pluginSettingsRoute = page.url();
   const project = path.join(otherHome, "composer-fixture");
   await mkdir(project);
   await run("git", ["init", "-q", project]);
@@ -303,6 +304,36 @@ try {
   }
   const composer = page.locator("[data-composer-input]:visible").first();
   await expect(composer).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
+  if (testSentReferences) {
+    const composerRoute = page.url();
+    await page.goto(pluginSettingsRoute);
+    await skills.click();
+    await images.click();
+    await expect(skills).not.toBeChecked();
+    await expect(images).not.toBeChecked();
+    await expect(agents).toBeChecked();
+    await page.goto(composerRoute);
+    await composer.fill("@代码");
+    await page.getByTestId("composer-autocomplete-popover").getByText("代码调查员", { exact: true }).click();
+    await expect(composer.locator("[data-inline-agent]")).toHaveText("代码调查员");
+    await composer.press("Backspace");
+    await composer.press("Backspace");
+    await expect(composer.locator("[data-inline-agent]")).toHaveCount(0);
+    await composer.press("Meta+z");
+    await expect(composer.locator("[data-inline-agent]")).toHaveText("代码调查员");
+    await composer.press("Meta+Shift+z");
+    await expect(composer.locator("[data-inline-agent]")).toHaveCount(0);
+    await composer.press("Meta+z");
+    await expect(composer.locator("[data-inline-agent]")).toHaveText("代码调查员");
+    await page.screenshot({ path: path.join(artifacts, "agent-only-last-reference-undo.png") });
+    await composer.fill("");
+    await page.goto(pluginSettingsRoute);
+    await skills.click();
+    await images.click();
+    await expect(skills).toBeChecked();
+    await expect(images).toBeChecked();
+    await page.goto(composerRoute);
+  }
   const prefix = testSentReferences ? "/ask-matt 请查看两张图" : "before ";
   const suffix = testSentReferences ? "；再比较差异" : "after";
   if (testSentReferences) {

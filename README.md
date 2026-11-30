@@ -14,9 +14,9 @@
 ./scripts/build-macos-trial.sh /absolute/path/to/new-trial-checkout
 ```
 
-1. 打开脚本输出位置的 `Paseo Composer Trial.app`。
-2. 在试用版的设置中进入「插件」，从插件来源安装应用包内的 `Contents/Resources/composer-enhancement-plugin`。粘贴该目录的绝对路径，如果安装表单提示启用插件，在同一表单中启用。
-3. 在「输入框增强」插件设置中分别切换行内技能和行内图片。总开关在试用版的插件列表里。
+1. 打开脚本输出位置的 `Paseo Composer Trial.app`。首次启动时按提示完成或跳过设置。
+2. 在试用版的「设置 → 插件 → 更多操作 → 从来源安装」中，粘贴应用包内 `Contents/Resources/composer-enhancement-plugin` 目录的绝对路径。
+3. 切换到「已安装」，打开 **Composer Enhancement**，分别设置行内技能和行内图片。插件行上的开关控制整体启停。
 
 ### 试用
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { lstat, mkdtemp, readFile, rm, rmdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -124,17 +124,89 @@ try {
   await expect(images).not.toBeChecked();
   await expect(skills).toBeChecked();
   await page.screenshot({ path: path.join(artifacts, "composer-trial-plugin-settings.png") });
+  await images.click();
+  await expect(images).toBeChecked();
+
+  const project = path.join(otherHome, "composer-fixture");
+  await mkdir(project);
+  await run("git", ["init", "-q", project]);
+  await run("git", [
+    "-C",
+    project,
+    "-c",
+    "user.name=Trial Check",
+    "-c",
+    "user.email=trial@example.invalid",
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "Seed composer fixture",
+  ]);
+  const { workspaceId } = await cli(
+    "workspace",
+    "create",
+    "--isolation",
+    "local",
+    "--path",
+    project,
+  );
+  const workspaceSegment = /^[A-Za-z0-9._~-]+$/.test(workspaceId)
+    ? workspaceId
+    : `b64_${Buffer.from(workspaceId).toString("base64url")}`;
+  await page.goto(`paseo://app/h/${encodeURIComponent(serverId)}/workspace/${workspaceSegment}`);
+  await page.getByTestId("workspace-new-tab-button").filter({ visible: true }).first().click();
+  await page.getByTestId("workspace-new-tab-menu-agent").filter({ visible: true }).first().click();
+  const composer = page.locator("[data-composer-input]:visible").first();
+  await expect(composer).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
+  await composer.fill("before after");
+  for (const _ of "after") await composer.press("ArrowLeft");
+
+  const handled = await composer.evaluate((element) => {
+    const bytes = Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      ),
+      (character) => character.charCodeAt(0),
+    );
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([bytes], "trial.png", { type: "image/png" }));
+    const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+    element.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  assert.ok(handled);
+  const image = composer.getByTestId("composer-inline-image");
+  await expect(composer).toHaveText(/before .*trial\.png.*after/);
+  await expect(image).toContainText(/trial\.png · \d+ B/);
+  const thumbnail = page.getByRole("button", { name: /^(Open image attachment|打开图片附件)$/ });
+  await expect(thumbnail).toHaveCount(1);
+  await page.screenshot({ path: path.join(artifacts, "composer-trial-inline-image.png") });
+  await image.getByRole("button").click();
+  await expect(thumbnail).toHaveCount(0);
+  await expect(composer).toHaveText("before after");
+  await composer.press("Meta+ArrowRight");
+  const inputSession = await context.newCDPSession(page);
+  await inputSession.send("Input.imeSetComposition", {
+    text: "中文",
+    selectionStart: 2,
+    selectionEnd: 2,
+  });
+  await inputSession.send("Input.insertText", { text: "中文" });
+  await expect(composer).toHaveText("before after中文");
+  await composer.press("Meta+z");
+  await expect(composer).toHaveText("before after");
+  await inputSession.detach();
 
   await page.goto(gallery);
   await installedTab.click();
   const toggle = row.getByRole("switch");
-  await expect(toggle).toBeChecked();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
   await toggle.click();
-  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect.poll(async () => (await cli("plugin", "ls", pluginId))[0]?.status).toBe("disabled");
   assert.equal(await readFile(otherConfig, "utf8"), sentinel);
   await assert.rejects(readFile(path.join(otherHome, "paseo.pid")), { code: "ENOENT" });
-  console.log("Trial daemon, bundled plugin installation, and display settings verified.");
+  console.log("Trial daemon, installed plugin, display settings, and composer verified.");
 } catch (error) {
   await page
     ?.screenshot({ path: path.join(artifacts, "composer-trial-failure.png") })
@@ -155,6 +227,5 @@ try {
   }
   await assert.rejects(lstat(path.join(daemonHome, "paseo.pid")), { code: "ENOENT" });
   await rm(profile, { recursive: true, force: true });
-  await rm(otherConfig);
-  await rmdir(otherHome);
+  await rm(otherHome, { recursive: true });
 }

@@ -185,6 +185,56 @@ try {
   await expect(composer()).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
   await expect(composer()).toHaveText(draft);
   await page.screenshot({ path: path.join(artifacts, "paseo-daily-restored-draft.png") });
+  await cli(
+    "daemon",
+    "config",
+    "set",
+    "daemon.agentProfiles",
+    JSON.stringify([
+      {
+        id: "daily-investigator",
+        name: "代码调查员",
+        provider: "codex",
+        icon: "search",
+        color: "blue",
+      },
+      { id: "daily-reviewer", name: "审核员", provider: "codex", icon: "code", color: "red" },
+    ]),
+  );
+  const menu = page.getByTestId("composer-autocomplete-popover");
+  await composer().focus();
+  await composer().press("Meta+ArrowRight");
+  await page.keyboard.insertText(" @代码");
+  await menu.getByText("代码调查员", { exact: true }).click();
+  await page.keyboard.insertText("调查， @审核");
+  await menu.getByText("审核员", { exact: true }).click();
+  await page.keyboard.insertText("检查。");
+  const references = composer().locator("[data-inline-agent]");
+  await expect(references).toHaveText(["代码调查员", "审核员"]);
+  await expect(references.nth(0).locator("svg")).toBeVisible();
+  await expect(references.nth(1).locator("svg")).toBeVisible();
+  await expect(composer()).toContainText(draft);
+  await page.screenshot({ path: path.join(artifacts, "paseo-daily-agent-references.png") });
+  await page.goto(
+    `paseo://app/settings/hosts/${encodeURIComponent(before.serverId)}/plugins/${pluginId}`,
+  );
+  const agentSwitch = page.getByTestId("composer-enhancement-inline-agents").getByRole("switch");
+  await expect(agentSwitch).toBeChecked();
+  await agentSwitch.click();
+  await expect(agentSwitch).not.toBeChecked();
+  await expect(
+    page.getByTestId("composer-enhancement-inline-skills").getByRole("switch"),
+  ).toBeChecked();
+  await expect(
+    page.getByTestId("composer-enhancement-inline-images").getByRole("switch"),
+  ).toBeChecked();
+  await page.reload();
+  await expect(agentSwitch).not.toBeChecked();
+  await page.goto(route);
+  await expect(references).toHaveCount(0);
+  await expect(composer()).toHaveText(draft + " 代码调查员 调查， 审核员 检查。");
+  assert.equal((await cli("daemon", "status")).pid, before.pid);
+  await page.screenshot({ path: path.join(artifacts, "paseo-daily-agent-display-disabled.png") });
   const update = await page.evaluate(() =>
     window.paseoDesktop.invoke("check_app_update", { intent: "manual" }),
   );

@@ -8,5 +8,6 @@ export const displayPreferences = defineSettings({
   schema: z.object({
     inlineSkills: z.boolean().default(true),
     inlineImages: z.boolean().default(true),
+    inlineAgents: z.boolean().default(true),
   }),
 });

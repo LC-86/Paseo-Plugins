@@ -128,9 +128,9 @@ try {
   await page.goto(gallery);
   await installedTab.click();
   const toggle = row.getByRole("switch");
-  await expect(toggle).toBeChecked();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
   await toggle.click();
-  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect.poll(async () => (await cli("plugin", "ls", pluginId))[0]?.status).toBe("disabled");
   assert.equal(await readFile(otherConfig, "utf8"), sentinel);
   await assert.rejects(readFile(path.join(otherHome, "paseo.pid")), { code: "ENOENT" });

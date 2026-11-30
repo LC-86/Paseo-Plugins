@@ -19,6 +19,7 @@
 | --- | --- |
 | 提交接口 TDD：`npm run test --workspace=@getpaseo/app -- --project unit src/composer/actions.test.ts --bail=1` | 新测试先因本地消息缺少 `agentReferences` 失败；实现后 48/48 PASS |
 | 定向回归：`npm run test --workspace=@getpaseo/app -- --project unit src/composer/actions.test.ts src/utils/agent-command-autocomplete.test.ts src/composer/attachments/pending-inline-images.test.ts src/stores/draft-store/state.test.ts --bail=1` | 4 文件、88 测试 PASS |
+| `npm run test --workspace=@getpaseo/app -- --project unit src/utils/file-mention-autocomplete.test.ts --bail=1` | 14/14 PASS；与上项合计 102 测试 |
 | `npm run typecheck --workspace=@getpaseo/app` | PASS（已先构建 workspace 依赖） |
 | `npm run build --workspace=@getpaseo/app` | PASS，Expo web export；不是 macOS 实包验收 |
 | `npm run format:check:files -- <23 个修改的宿主文件>` | PASS |
@@ -33,13 +34,16 @@
 
 ## 浏览器阻塞与证据
 
-三次均通过 `ai-test`，未在主 Mac 启动测试浏览器或 GUI：
+以下五次均通过 `ai-test`，未在主 Mac 启动测试浏览器或 GUI：
 
 1. `20261130-160857-78137c`：`INFRA_ERROR`，Docker `all predefined address pools have been fully subnetted`。
 2. `20261130-161118-da9a8b`：进入 Docker，但 `npm ci` 的 `lefthook install --force` 因隔离副本没有 `.git` 失败；未运行浏览器测试。
 3. `20261130-162324-74bb7e`：修正命令为先在一次性副本 `git init -q`，仍在 Docker network create 阶段同样 `INFRA_ERROR`。
 
-运行目录：`/Users/cuilei/.local/state/ai-test/runs/<上述 run-id>`。
+4. `20261130-163343-25117a`：父会话获用户授权清理无容器关联的历史测试网络后恢复。安装与依赖构建通过，但基线和实现两次 Metro 均在约 1.5 GiB V8 heap 上限失败，未到业务断言。
+5. `20261130-164821-6bf1b8`：父会话授权单任务 `NODE_OPTIONS=--max-old-space-size=2048`、Metro `--max-workers 1`、Playwright 单 worker。基线 Metro 成功 bundle 6073 模块，真实 daemon 启动后进程被 cgroup OOM 杀死（exit 137）。`memory.peak=3221225472`（3 GiB），`memory.events` 中 `oom=7`、`oom_kill=3`。基线没有到预期业务断言，因此没有继续实现端测试，不能算 UI red→green。runner 已移除容器、网络和工作目录，无残留，主 Mac 无新增 GUI 应用。
+
+运行目录：`/Users/cuilei/.local/state/ai-test/runs/<上述 run-id>`。最后一次的 `artifacts/agent-reference-red.log`、`artifacts/memory-peak.txt`、`artifacts/memory-events.txt` 是本次资源阻塞证据。
 
 前两次命令：
 
@@ -50,7 +54,15 @@ ai-test run --type web --project "$PWD/checks/issue-10-host" --timeout 1800 -- \
 
 第三次包含临时实现补丁的反向/正向应用以检查基线失败与实现通过，但未进入容器执行。完整命令保存在该 run 的元数据中；不能将它报告为 UI red→green。
 
-父会话要求保留 blocker，停止重试，不清理其他任务的 Docker 网络、不切换隔离方式。环境恢复后可用以下最小命令验证当前实现：
+当前 blocker 为 **ai-test Docker cgroup 3 GiB 预算不足**，不是配置引用业务断言失败。父会话要求停止同资源预算重试，由父会话处理预算方案；worker 不修改全局 runner、不改在主 Mac 执行。
+
+最后一次精确命令（仅在本 worktree 执行；临时 `issue-10-implementation.patch` 为宿主源码差异，不含测试，用于还原基线再恢复实现）：
+
+```sh
+ai-test run --type web --project "$PWD/checks/issue-10-host" --timeout 2400 --env NODE_OPTIONS=--max-old-space-size=2048 --env E2E_WORKERS=1 -- 'git init -q && npm ci --no-audit --no-fund && npm run build:app-deps && sed -i '"'"'s/"--web", "--port"/"--web", "--max-workers", "1", "--port"/'"'"' packages/app/e2e/support/global-setup.ts && git apply -R issue-10-implementation.patch && (npm run test:e2e --workspace=@getpaseo/app -- e2e/browser/composer-autocomplete.spec.ts --grep "selects an Agent profile" > "$AI_TEST_ARTIFACTS/agent-reference-red.log" 2>&1; code=$?; cp -R packages/app/test-results "$AI_TEST_ARTIFACTS/baseline-test-results" 2>/dev/null || true; test "$code" -ne 0 && grep -q "程序员" "$AI_TEST_ARTIFACTS/agent-reference-red.log") && git apply issue-10-implementation.patch && npm run test:e2e --workspace=@getpaseo/app -- e2e/browser/composer-autocomplete.spec.ts --grep "selects an Agent profile|selects dollar skills"; code=$?; cat /sys/fs/cgroup/memory.peak > "$AI_TEST_ARTIFACTS/memory-peak.txt" 2>/dev/null || true; cat /sys/fs/cgroup/memory.events > "$AI_TEST_ARTIFACTS/memory-events.txt" 2>/dev/null || true; cp -R packages/app/test-results "$AI_TEST_ARTIFACTS/" 2>/dev/null || true; exit "$code"'
+```
+
+环境预算恢复后可用以下最小命令验证当前实现；不能在未调整预算时原样重复：
 
 ```sh
 ai-test run --type web --project "$PWD/checks/issue-10-host" --timeout 2400 -- \
@@ -64,4 +76,4 @@ ai-test run --type web --project "$PWD/checks/issue-10-host" --timeout 2400 -- \
 - 编辑器引用显示、原位排版、颜色/缺省图标，以及初始工作区/草稿创建路径仍需真实界面验证。
 - 独立 reviewer 尚未运行。
 
-本次工作目录为 `feat/10-single-agent-reference` worktree；未改主 checkout、主 Mac 安装或 daemon。`checks/issue-10-host`、`checks/issue-10-replay` 和 `checks/issue-10-*.log` 为未提交的本次临时源码/日志，父会话清理 worktree 前需归档所需证据。未复制或提交用户的两个未跟踪上下文文件。
+本次工作目录为 `feat/10-single-agent-reference` worktree；未改主 checkout、主 Mac 安装或 daemon。`checks/issue-10-host`、`checks/issue-10-replay`、`checks/issue-10-evidence/` 和 `checks/issue-10-*.log` 为未提交的本次临时源码/日志，父会话清理 worktree 前需归档所需证据。未复制或提交用户的两个未跟踪上下文文件。

@@ -106,10 +106,53 @@ ai-test run --type web --project "$PWD/checks/issue-10-host" --timeout 3000 \
 
 这是实际隔离 daemon + Chromium 的交互通过，模型边界仍为既有确定性 mock provider；不是实际模型编排或 macOS 包验收。
 
+## #10 有界验收补缺（integration `4a30a61`）
+
+按父会话要求先合入 `feat/9-agent-references`（fast-forward 到 `4a30a610dd177ac220fea1852c82ec681e2c5994`），重新读取 #10：OPEN、无评论，不写 tracker。原先的缺省外观和初始创建属于未测边界，不能直接转交 #11。
+
+本轮先补自动测试，单元和真实界面均首次通过：确认此前是覆盖缺口，而非需要修改实现的行为缺失。
+
+- `composer/draft/create-flow.test.ts` 增加两个参数化用例：新会话草稿提交、已有初始工作区 attempt 继续创建。真实 hook → submission writer → 本地 sent reference store 保留显示身份；选择引用与普通等价正文的有效创建字段一致。首次运行即通过，因此不伪称本轮修复 RED→GREEN。
+- `composer-autocomplete.spec.ts` 增加两个真实创建路径：全局 New workspace（worktree）和已有工作区的新会话草稿。前者不配置 icon/color，后者配置未知 icon/color，验证沿用既有缺省规则而非新增校验。
+- 两条界面路径都检查候选的名称、`codex · gpt-5` 辅助信息、Codex provider mark 的实际 SVG、muted glyph 色 `#71717a`、草稿与已发送消息文字继承父颜色；确认不改变主模型、host profiles 或实际 agent 列表，仍能编辑正文，创建成功后刷新恢复。
+
+本机检查：10 文件/122 单测、typecheck、两个修改测试文件 lint、26 文件格式检查均 PASS；新建 `checks/issue-10-gap-replay` 从已验证上游 Git 对象重放全部补丁，26 文件逐字节一致，cached diff check PASS。生产代码未变，不新增架构或产品语义。
+
+父会话重新提供已授权 6g/单并发预算；`20261130-184259-d2d37f` 使用上文同一 runner，正常排队，不中断既有任务。**PASS：旧基线按预期缺少 Agent 候选，恢复实现后 8/8 浏览器用例通过，0 retries，1.3 分钟。** 新增两条创建路径分别 6.2s / 6.1s。`memory.peak=5511876608`，OOM/oom_kill 均 0；runner 已清理并释放锁，已立即通知父会话恢复共享预算，本轮不再启动浏览器。
+
+最终证据保留在 `checks/issue-10-evidence/20261130-184259-d2d37f/`（metadata、console、runner、artifacts、实际脚本）。新增两条路径各有 candidate/draft/restored 截图；候选与草稿实际显示既有 Codex 标识和缺省样式。刷新截图时视口已跟随 mock 回复滚动，恢复后用户消息的名称、SVG 与计算样式以自动 DOM 断言验证，不把滚动到回复末尾的截图描述成用户消息特写。本机输出为 `checks/issue-10-gap-units.log`、`issue-10-gap-static.log` 和 `issue-10-gap-replay.log`。
+
+本轮本机单测命令在上一轮基础上增加真实创建 hook suite：
+
+```sh
+npm run test --workspace=@getpaseo/app -- --project unit src/composer/actions.test.ts src/utils/agent-command-autocomplete.test.ts src/composer/attachments/pending-inline-images.test.ts src/utils/file-mention-autocomplete.test.ts src/stores/draft-store src/composer/draft/create-flow.test.ts --bail=1
+```
+
+### #10 Acceptance criteria 对照（按 issue 原顺序）
+
+测试简称（均位于现有 suite）：B1=`selects an Agent profile…`；B2=`keeps file completion with empty and unmatched Agent profiles`；B3=`isolates Agent profile candidates…`；B4/B5=`uses default Agent profile appearance through new workspace / new conversation draft creation and refresh`。B1–B5 与文件/技能/图片回归本轮均在 `20261130-184259-d2d37f` 通过。
+
+| AC | 对应证据 |
+| --- | --- |
+| 1 当前 host 配置、不混入其他来源、读取不变更 | B3 两个真实 host 的同 ID 不同 profile；B2/B3 配置读前后相等；`use-agent-autocomplete.ts` 的 `useAgentProfiles` 是唯一 Agent 候选源，不取运行中 agent 或原生角色列表 |
+| 2 Agent/文件分组、名称筛选、文件搜索选择 | B1/B2 的 `@程序`、`@README`、Agent/Files 分组和文件鼠标/Tab 选择 |
+| 3 空配置/无匹配不造候选、普通编辑仍可用 | B2，包含运行中清空 host profiles、文件回退和普通正文 |
+| 4 名称/图标/辅助信息、显式和缺省样式 | B3 显式 code/blue；B4/B5 实际 Codex provider mark、muted 色、模型描述、缺省/未知字段不改配置 |
+| 5 鼠标/键盘确认、当前位置身份关联 | B1 Tab 和鼠标；B3 鼠标；B4/B5 前缀正文中的 Tab 选择 |
+| 6 草稿图标+名称/颜色、协调原位排版、无执行状态 | B1/B3 显式色；B4/B5 继承正文色；draft/sent 截图及既有技能/图片回归；引用数据仅包含显示身份和范围 |
+| 7 展开/确认不创建或派发、不改主代理配置、可修改正文 | B1 无用户消息；B4/B5 确认前后真实 agent ID 列表、主模型选择、host profiles 相同，确认后再输入正文才提交 |
+| 8 普通同名文本不自动升级、仍可发送 | B1 批量填入同名纯文本不生成引用；B3 同一/另一会话发送同名纯文本仍无引用 |
+| 9 有效正文/附件/发送选项相等、不传执行快照 | `composer/actions.test.ts` 引用/纯文本对照；本轮 create-flow 对照及真实 writer/store handoff；运输调用没有新增引用字段 |
+| 10 成功后的原位显示、刷新/重开恢复 | B1 刷新；B3 切换主机/会话后重开；B4/B5 从创建前草稿到成功发送及刷新 |
+| 11 对应 host/session/message 恢复、不串普通消息 | B3 的双 host、双会话和同会话两条同名正文；sent store 按三元键索引 |
+| 12 不改编排/权限/并发/重试/回传、不加审批 | 显示数据不进入传输执行选项；AC9 对照、B4/B5 主模型保持不变；本轮只补测试，不改执行代码，不依赖随机模型编排判定 |
+| 13 复用集成与提交对照，完整选择→草稿→发送→刷新 | B1 + B4/B5，真实隔离 daemon/Chromium；断言可见 DOM、有效请求数据及实际 agent 状态，非内部函数调用次数 |
+| 14 文件/技能/图片回归及隔离验证证据 | 同一 runner 的既有 3 项回归 + B1–B5；命令、日志、截图和资源记录保留在 checks，不在主 Mac 启动 GUI |
+
 ## 仍需验收
 
-- 独立 reviewer 尚未运行；issue 不由本轮关闭。
-- 初始工作区/新建草稿路径、缺省图标及更多主题/布局组合尚未加入本轮交互矩阵；不可把 6 个用例解读为全部界面路径穷尽。
-- 实际 macOS 包验收和 #11/#12 的独立范围未执行。
+- 本次指定的 #10 缺省图标/颜色、初始工作区、新会话草稿覆盖缺口已补齐，无已知未修复行为缺陷；仍由父会话最终整合 review，不由 worker 关闭 issue。
+- 实际模型边界沿用既有 deterministic mock provider；不声称验证随机模型编排，也不以其结果作为本票判据。
+- 主题/实包属于 #12，本轮未扩展；#11 的多引用复杂编辑不在此票。
 
 本次工作目录为 `feat/10-single-agent-reference` worktree；未改主 checkout、主 Mac 安装或 daemon。`checks/issue-10-host`、各 `checks/issue-10-*-replay*`、`checks/issue-10-replay`、`checks/issue-10-evidence/` 和 `checks/issue-10-*.log` 为未提交的本次临时源码/日志，父会话清理 worktree 前需归档所需证据。未复制或提交用户的两个未跟踪上下文文件。

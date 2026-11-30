@@ -1,9 +1,14 @@
 diff --git a/packages/app/e2e/browser/composer-autocomplete.spec.ts b/packages/app/e2e/browser/composer-autocomplete.spec.ts
-index c3683982680561ac284df22331eb1eb0d6783483..b2bbf987beb93f975855a7dc0d1480e0a0ab69dd 100644
+index c3683982680561ac284df22331eb1eb0d6783483..e3012e7f33115c7144d11ecc00a05dcb88e63384 100644
 --- a/packages/app/e2e/browser/composer-autocomplete.spec.ts
 +++ b/packages/app/e2e/browser/composer-autocomplete.spec.ts
-@@ -1,4 +1,8 @@
+@@ -1,4 +1,13 @@
  import path from "node:path";
++import { buildHostWorkspaceRoute } from "@/utils/host-routes";
++import {
++  createAgentTabFromMenu,
++  waitForWorkspaceTabsVisible,
++} from "../support/helpers/workspace-tabs";
 +import { seedAgentProfiles, expectHostAgentProfiles } from "../support/helpers/agent-profiles";
 +import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 +import { buildSeededHost } from "../support/helpers/daemon-registry";
@@ -11,7 +16,7 @@ index c3683982680561ac284df22331eb1eb0d6783483..b2bbf987beb93f975855a7dc0d1480e0
  import { expect, test, type Page } from "../support/fixtures";
  import {
    attachFileFromMenu,
-@@ -6,6 +10,7 @@ import {
+@@ -6,6 +15,7 @@ import {
    expectComposerVisible,
  } from "../support/helpers/composer";
  import {
@@ -19,7 +24,7 @@ index c3683982680561ac284df22331eb1eb0d6783483..b2bbf987beb93f975855a7dc0d1480e0
    openAgentRoute,
    seedMockAgentWorkspace,
    type MockAgentWorkspace,
-@@ -733,6 +738,235 @@ test.describe("Composer autocomplete", () => {
+@@ -733,6 +743,335 @@ test.describe("Composer autocomplete", () => {
      }
    });
  
@@ -251,6 +256,106 @@ index c3683982680561ac284df22331eb1eb0d6783483..b2bbf987beb93f975855a7dc0d1480e0
 +      await profiles.restore();
 +    }
 +  });
++
++  for (const entry of ["new workspace", "new conversation draft"] as const) {
++    test(`uses default Agent profile appearance through ${entry} creation and refresh`, async ({
++      page,
++    }) => {
++      test.setTimeout(120_000);
++      const plugin = path.resolve(__dirname, "../../../../composer-enhancement-plugin");
++      await installLocalDesktopHost(page, plugin, "darwin");
++      const configured = [
++        {
++          id: "default-programmer",
++          name: "默认程序员",
++          provider: "codex",
++          model: "gpt-5",
++          ...(entry === "new conversation draft"
++            ? { icon: "future-icon", color: "future-color" }
++            : {}),
++        },
++      ];
++      const profiles = await seedAgentProfiles(configured);
++      const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
++      const previous = await client.getDaemonConfig();
++      const workspace = await seedWorkspace({ repoPrefix: "agent-reference-create-" });
++      try {
++        await client.patchDaemonConfig({ pluginsEnabled: true });
++        await client.installDirectoryPlugin(plugin);
++        await page.goto(buildHostWorkspaceRoute(getServerId(), workspace.workspaceId));
++        await waitForWorkspaceTabsVisible(page);
++        if (entry === "new workspace") {
++          await openGlobalNewWorkspaceComposer(page);
++          await selectWorkspaceIsolation(page, "worktree");
++        } else await createAgentTabFromMenu(page);
++        await expectComposerVisible(page);
++        const input = composerLocator(page);
++        const agentsBefore = (await workspace.client.fetchAgentHistory()).entries
++          .map(({ agent }) => agent.id)
++          .sort();
++        const modelBefore = await page
++          .getByRole("button", { name: /^Select model/ })
++          .first()
++          .getAttribute("aria-label");
++        await input.fill("请让 @默认");
++        const menu = page.getByTestId("composer-autocomplete-popover");
++        const candidate = menu.getByLabel("默认程序员, codex · gpt-5", { exact: true });
++        await expect(candidate).toBeVisible();
++        await expect(candidate.getByText("codex · gpt-5", { exact: true })).toBeVisible();
++        // The existing Codex provider mark, not the generic Star or a profile-specific icon.
++        await expect(candidate.locator("svg path")).toHaveAttribute("d", /^M21\.55 10\.004/);
++        await expect(candidate.locator("svg")).toHaveAttribute("fill", "#71717a");
++        await page.screenshot({ path: test.info().outputPath("default-agent-candidate.png") });
++        await input.press("Tab");
++        const reference = input.locator("[data-inline-agent]");
++        await expect(reference).toHaveText("默认程序员");
++        await expect(reference.locator("svg path")).toHaveAttribute("d", /^M21\.55 10\.004/);
++        await expect(reference.locator("svg")).toHaveAttribute("fill", "#71717a");
++        expect(await reference.evaluate((element) => element.style.color)).toBe("inherit");
++        await expect(reference).toHaveCSS(
++          "color",
++          await input.evaluate((element) => getComputedStyle(element).color),
++        );
++        await expect(page.getByRole("button", { name: /^Select model/ }).first()).toHaveAttribute(
++          "aria-label",
++          modelBefore!,
++        );
++        expect(
++          (await workspace.client.fetchAgentHistory()).entries.map(({ agent }) => agent.id).sort(),
++        ).toEqual(agentsBefore);
++        await expectHostAgentProfiles(configured);
++        await expect(page.getByTestId("user-message")).toHaveCount(0);
++        await page.keyboard.insertText("检查代码。");
++        await page.screenshot({ path: test.info().outputPath("default-agent-draft.png") });
++        if (entry === "new workspace") await page.getByTestId("workspace-create-submit").click();
++        else await input.press("Enter");
++        const sent = page.getByTestId("sent-inline-agent");
++        await expect(sent).toHaveText("默认程序员", { timeout: 30_000 });
++        await expect(page.getByTestId("user-message")).toContainText("请让 默认程序员 检查代码。");
++        await expect(page.getByTestId("user-message")).toHaveAttribute("aria-busy", "false", {
++          timeout: 30_000,
++        });
++        await page.reload();
++        await expect(sent).toHaveText("默认程序员", { timeout: 30_000 });
++        await expect(sent.locator("svg path")).toHaveAttribute("d", /^M21\.55 10\.004/);
++        await expect(sent.locator("svg")).toHaveAttribute("fill", "#71717a");
++        expect(await sent.evaluate((element) => element.style.color)).toBe("inherit");
++        expect(await sent.evaluate((element) => getComputedStyle(element).color)).toBe(
++          await sent.evaluate((element) => getComputedStyle(element.parentElement!).color),
++        );
++        await page.screenshot({ path: test.info().outputPath("default-agent-sent-restored.png") });
++      } catch (error) {
++        await page.screenshot({ path: test.info().outputPath("default-agent-failure.png") });
++        throw error;
++      } finally {
++        await workspace.cleanup();
++        await client.removePlugin("composer-enhancement");
++        await client.patchDaemonConfig({ pluginsEnabled: previous.config.pluginsEnabled });
++        await client.close();
++        await profiles.restore();
++      }
++    });
++  }
 +
    test("selects dollar skills in place and restores the original composer when disabled", async ({
      page,
@@ -510,6 +615,90 @@ index 5996069825f1d555f302095022bc74cc8b931b33..5a09ff695b98588e9e35f709b3c68da2
      timestamp: new Date(),
      images: buildTimelineImages(wirePayload.images, input.attachments),
      attachments: wirePayload.attachments,
+diff --git a/packages/app/src/composer/draft/create-flow.test.ts b/packages/app/src/composer/draft/create-flow.test.ts
+index fd8c8abb3c3d5804326a817c8e4454e10bf5fa00..f9e058fef0d736d4da2d90bb9a9e19f258d683a4 100644
+--- a/packages/app/src/composer/draft/create-flow.test.ts
++++ b/packages/app/src/composer/draft/create-flow.test.ts
+@@ -3,6 +3,8 @@
+  */
+ import { act, renderHook } from "@testing-library/react";
+ import { beforeEach, describe, expect, it, vi } from "vitest";
++import { useSentAgentReferences } from "@/composer/references/sent-agents";
++import { sentImagesKey } from "@/composer/references/sent-images";
+ import { useCreateFlowStore } from "@/stores/create-flow-store";
+ import type { UserMessageImageAttachment } from "@/types/stream";
+ import type { AgentAttachment } from "@getpaseo/protocol/messages";
+@@ -13,6 +15,70 @@ describe("useDraftAgentCreateFlow", () => {
+     useCreateFlowStore.setState({ pendingByDraftId: {} });
+   });
+ 
++  it.each([false, true])(
++    "retains display identity through creation (prepared=%s) without changing effective create input",
++    async (prepared) => {
++      const reference = {
++        profileId: "programmer",
++        name: "程序员",
++        provider: "codex",
++        start: 0,
++        end: 3,
++      };
++      const text = "程序员 检查代码";
++      const effective: unknown[] = [];
++      for (const referenced of [false, true]) {
++        const draftId = `reference-${prepared}-${referenced}`;
++        const attempt: DraftCreateAttempt = {
++          clientMessageId: `${draftId}:initial-message`,
++          text,
++          timestamp: new Date(0),
++          agentReferences: referenced ? [reference] : undefined,
++        };
++        const { result, unmount } = renderHook(() =>
++          useDraftAgentCreateFlow({
++            draftId,
++            getPendingServerId: () => "reference-server",
++            initialAttempt: prepared ? attempt : null,
++            buildDraftAgent: (currentAttempt) => ({ currentAttempt }),
++            createRequest: async ({ text: prompt, images, attachments, cwd }) => {
++              effective.push({ text: prompt, images, attachments, cwd });
++              return { agentId: draftId, result: draftId };
++            },
++            onCreateSuccess: () => undefined,
++          }),
++        );
++        await act(async () => {
++          if (prepared) await result.current.continueCreateFromAttempt({ attempt, cwd: "/repo" });
++          else
++            await result.current.handleCreateFromInput({
++              text,
++              cwd: "/repo",
++              attachments: [],
++              agentReferences: attempt.agentReferences,
++            });
++        });
++        const saved = renderHook(() =>
++          useSentAgentReferences(
++            sentImagesKey("reference-server", draftId, attempt.clientMessageId),
++            text,
++            true,
++          ),
++        );
++        expect(saved.result.current).toEqual(referenced ? [reference] : []);
++        saved.unmount();
++        unmount();
++      }
++      expect(effective[1]).toEqual(effective[0]);
++      expect(effective[1]).toEqual({
++        text,
++        cwd: "/repo",
++        images: undefined,
++        attachments: undefined,
++      });
++    },
++  );
++
+   it("renders a prepared new-workspace submission before continuing it", async () => {
+     const image: UserMessageImageAttachment = {
+       id: "image-1",
 diff --git a/packages/app/src/composer/draft/create-flow.ts b/packages/app/src/composer/draft/create-flow.ts
 index fb078d7a5dab8edf9099a0de4bd03c04ce84d952..817efaff1f3a04e66402c72146c32cd99490c95a 100644
 --- a/packages/app/src/composer/draft/create-flow.ts

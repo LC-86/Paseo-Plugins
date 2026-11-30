@@ -1,0 +1,774 @@
+diff --git a/packages/app/src/agent-stream/view.tsx b/packages/app/src/agent-stream/view.tsx
+index e542c7f..13e6e2a 100644
+--- a/packages/app/src/agent-stream/view.tsx
++++ b/packages/app/src/agent-stream/view.tsx
+@@ -1,3 +1,6 @@
++import { useAgentCommandsQuery } from "@/agent-commands/use-query";
++import { useComposerEnhancement } from "@/plugins/composer-enhancement";
++import { findRecognizedSkillReferences } from "@/utils/agent-command-autocomplete";
+ import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
+ import { LoadingSpinner } from "@/components/ui/loading-spinner";
+ import React, {
+@@ -394,6 +397,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
+     // Get serverId (fallback to agent's serverId if not provided)
+     const resolvedServerId = serverId ?? context.serverId ?? "";
+     const transformTimelineItem = useInstalledTimelineTransform(resolvedServerId);
++    const { inlineSkills, inlineImages } = useComposerEnhancement(resolvedServerId);
++    const { commands: skillCommands } = useAgentCommandsQuery({
++      serverId: resolvedServerId,
++      agentId,
++      enabled: inlineSkills,
++    });
+ 
+     const client = useSessionStore((state) => state.sessions[resolvedServerId]?.client ?? null);
+     const sessionStreamHead = useSessionStore((state) =>
+@@ -719,7 +728,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
+             serverId={resolvedServerId}
+             agentId={agentId}
+             messageId={item.messageId}
++            clientMessageId={item.clientMessageId}
+             message={item.text}
++            inlineImages={inlineImages}
++            skillReferences={
++              inlineSkills ? findRecognizedSkillReferences(item.text, skillCommands) : undefined
++            }
+             sender={item.sender}
+             images={item.images}
+             attachments={item.attachments}
+@@ -735,7 +749,16 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
+           />
+         );
+       },
+-      [context.capabilities, agentId, client, pendingClientMessageIds, resolvedServerId],
++      [
++        context.capabilities,
++        agentId,
++        client,
++        inlineImages,
++        inlineSkills,
++        pendingClientMessageIds,
++        resolvedServerId,
++        skillCommands,
++      ],
+     );
+ 
+     const renderAssistantMessageItem = useCallback(
+diff --git a/packages/app/src/components/message.tsx b/packages/app/src/components/message.tsx
+index 99639ff..92ae52b 100644
+--- a/packages/app/src/components/message.tsx
++++ b/packages/app/src/components/message.tsx
+@@ -26,6 +26,9 @@ import { useRevealedText, type MarkdownPhase } from "@/hooks/use-revealed-text";
+ import { ICON_SIZE, type Theme } from "@/styles/theme";
+ import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
+ import { buildToolCallPresentation } from "@/tool-calls/presentation";
++import { SentMessageContent } from "@/composer/references/message-content";
++import { sentImagesKey, useSentImages } from "@/composer/references/sent-images";
++import type { RecognizedSkillReference } from "@/utils/agent-command-autocomplete";
+ import type { TaskActivity, TodoEntry, UserMessageImageAttachment } from "@/types/stream";
+ import { setAssistantMessageHeight } from "@/utils/assistant-message-height-estimate";
+ import { isRenderProfileEnabled } from "@/utils/render-profiler";
+@@ -107,7 +110,10 @@ interface UserMessageProps {
+   serverId?: string;
+   agentId?: string;
+   messageId?: string;
++  clientMessageId?: string;
+   message: string;
++  inlineImages?: boolean;
++  skillReferences?: readonly RecognizedSkillReference[];
+   images?: UserMessageImageAttachment[];
+   attachments?: AgentAttachment[];
+   timestamp: number;
+@@ -399,6 +405,9 @@ function UserMessageImagePill({ image, onOpen, accessibilityLabel }: UserMessage
+   );
+ }
+ 
++const NO_IMAGE_ATTACHMENTS: UserMessageImageAttachment[] = [];
++const NO_SKILL_REFERENCES: RecognizedSkillReference[] = [];
++
+ const MESSAGE_TEXT_DATASET = { messageText: "true" };
+ 
+ export const UserMessage = memo(function UserMessage({
+@@ -407,8 +416,11 @@ export const UserMessage = memo(function UserMessage({
+   serverId,
+   agentId,
+   messageId,
++  clientMessageId,
+   message,
+-  images = [],
++  inlineImages = false,
++  skillReferences = NO_SKILL_REFERENCES,
++  images = NO_IMAGE_ATTACHMENTS,
+   attachments = [],
+   timestamp,
+   capabilities,
+@@ -429,7 +441,32 @@ export const UserMessage = memo(function UserMessage({
+   );
+   const resolvedDisableOuterSpacing = useDisableOuterSpacing(disableOuterSpacing);
+   const hasText = message.trim().length > 0;
+-  const hasImages = images.length > 0;
++  const submittedId = clientMessageId ?? messageId;
++  const imageKey =
++    serverId && agentId && submittedId ? sentImagesKey(serverId, agentId, submittedId) : undefined;
++  const restoredImages = useSentImages((state) =>
++    imageKey ? state.byMessage[imageKey] : undefined,
++  );
++  const messageImages = useMemo(() => {
++    if (!restoredImages) return images;
++    const liveImages = new Map(images.map((image) => [image.id, image]));
++    for (const saved of restoredImages) {
++      const live = liveImages.get(saved.id);
++      liveImages.set(saved.id, live ? { ...live, inlineOffset: saved.inlineOffset } : saved);
++    }
++    return [...liveImages.values()];
++  }, [images, restoredImages]);
++
++  const useInlineImages = isWeb && inlineImages;
++  const { inline, separate } = useMemo(() => {
++    const inline: UserMessageImageAttachment[] = [];
++    const separate: UserMessageImageAttachment[] = [];
++    for (const image of messageImages) {
++      (useInlineImages && image.inlineOffset !== undefined ? inline : separate).push(image);
++    }
++    return { inline, separate };
++  }, [messageImages, useInlineImages]);
++  const hasImages = separate.length > 0;
+   const hasAttachments = attachments.length > 0;
+   const showTrailingRow = !isPending && hasText && (isCompact || isNative || isHovered);
+   const formattedTimestamp = useMemo(
+@@ -495,7 +532,7 @@ export const UserMessage = memo(function UserMessage({
+           <MessagePreview itemId={itemId}>
+             {hasImages ? (
+               <View style={imagePreviewContainerStyle}>
+-                {images.map((image) => (
++                {separate.map((image) => (
+                   <UserMessageImagePill
+                     key={image.id}
+                     image={image}
+@@ -523,9 +560,19 @@ export const UserMessage = memo(function UserMessage({
+                 })}
+               </View>
+             ) : null}
+-            {hasText ? (
++            {hasText || inline.length > 0 ? (
+               <Text selectable style={userMessageStylesheet.text} dataSet={MESSAGE_TEXT_DATASET}>
+-                {message}
++                {isWeb && (skillReferences.length > 0 || inline.length > 0) ? (
++                  <SentMessageContent
++                    message={message}
++                    skills={skillReferences}
++                    images={inline}
++                    onOpenImage={setLightboxMetadata}
++                    openImageLabel={t("composer.attachments.openImage")}
++                  />
++                ) : (
++                  message
++                )}
+               </Text>
+             ) : null}
+           </MessagePreview>
+diff --git a/packages/app/src/composer/actions.test.ts b/packages/app/src/composer/actions.test.ts
+index e204528..6c68514 100644
+--- a/packages/app/src/composer/actions.test.ts
++++ b/packages/app/src/composer/actions.test.ts
+@@ -430,6 +430,7 @@ describe("dispatchComposerAgentMessage", () => {
+       [{ kind: "image", metadata }],
+     ];
+     for (const attachments of variants) {
++      const submission = createFakeStream();
+       await dispatchComposerAgentMessage({
+         client,
+         agentId: "agent",
+@@ -439,8 +440,18 @@ describe("dispatchComposerAgentMessage", () => {
+           expect(images).toEqual([metadata]);
+           return [{ data: imageData, mimeType: "image/png" }];
+         },
+-        submission: createFakeStream(),
++        submission,
+       });
++      const [image] = attachments;
++      if (image?.kind !== "image") throw new Error("Expected one image attachment");
++      const userMessage = submission.tail
++        .get("agent")
++        ?.find((item) => item.kind === "user_message");
++      expect(userMessage?.images).toEqual([
++        image.inlineOffset === undefined
++          ? metadata
++          : { ...metadata, inlineOffset: image.inlineOffset },
++      ]);
+     }
+     expect(
+       client.calls.map(({ text: sentText, options }) => ({
+diff --git a/packages/app/src/composer/actions.ts b/packages/app/src/composer/actions.ts
+index 2a34f29..5996069 100644
+--- a/packages/app/src/composer/actions.ts
++++ b/packages/app/src/composer/actions.ts
+@@ -12,6 +12,7 @@ import {
+   userAttachmentsOnly,
+ } from "@/attachments/workspace-attachment-utils";
+ import {
++  buildTimelineImages,
+   splitComposerAttachmentsForSubmit,
+   type ComposerAttachmentSubmitFormat,
+ } from "@/composer/attachments/submit";
+@@ -209,7 +210,7 @@ export async function dispatchComposerAgentMessage(
+     clientMessageId,
+     text: input.text,
+     timestamp: new Date(),
+-    images: wirePayload.images,
++    images: buildTimelineImages(wirePayload.images, input.attachments),
+     attachments: wirePayload.attachments,
+     ...(input.activeTurnBehavior === "steer" && input.activeTurnId
+       ? { turnId: input.activeTurnId }
+diff --git a/packages/app/src/composer/attachments/pending-inline-images.ts b/packages/app/src/composer/attachments/pending-inline-images.ts
+index 5bbb856..2538e2a 100644
+--- a/packages/app/src/composer/attachments/pending-inline-images.ts
++++ b/packages/app/src/composer/attachments/pending-inline-images.ts
+@@ -6,12 +6,12 @@ export interface InlineImageReference {
+   offset: number;
+   fileName: string;
+   byteSize?: number | null;
+-}
+-
+-export interface PendingInlineImage extends InlineImageReference {
++  metadata?: AttachmentMetadata;
+   preview?: Blob | string;
+ }
+ 
++export type PendingInlineImage = InlineImageReference;
++
+ interface ImageToPrepare extends Omit<PendingInlineImage, "offset"> {
+   persist: () => Promise<AttachmentMetadata>;
+ }
+diff --git a/packages/app/src/composer/attachments/submit.ts b/packages/app/src/composer/attachments/submit.ts
+index d2eb008..8b7f8b7 100644
+--- a/packages/app/src/composer/attachments/submit.ts
++++ b/packages/app/src/composer/attachments/submit.ts
+@@ -1,5 +1,5 @@
+-import type { ComposerAttachment } from "@/attachments/types";
+-import type { ImageAttachment } from "@/composer/types";
++import type { AttachmentMetadata, ComposerAttachment } from "@/attachments/types";
++import type { UserMessageImageAttachment } from "@/types/stream";
+ import {
+   isWorkspaceAttachment,
+   workspaceAttachmentToSubmitAttachment,
+@@ -31,10 +31,10 @@ export function splitComposerAttachmentsForSubmit(
+   attachments: ComposerAttachment[],
+   options: SplitComposerAttachmentsOptions = {},
+ ): {
+-  images: ImageAttachment[];
++  images: AttachmentMetadata[];
+   attachments: AgentAttachment[];
+ } {
+-  const images: ImageAttachment[] = [];
++  const images: AttachmentMetadata[] = [];
+   const agentAttachments: AgentAttachment[] = [];
+   // COMPAT(githubAttachmentKinds): emit legacy GitHub attachments for daemons
+   // predating forge-neutral attachments. Remove after 2027-01-17 once the
+@@ -87,3 +87,20 @@ export function splitComposerAttachmentsForSubmit(
+     attachments: agentAttachments,
+   };
+ }
++
++/** Adds display positions to the local timeline without passing them to the provider. */
++export function buildTimelineImages(
++  images: AttachmentMetadata[],
++  composerAttachments: readonly ComposerAttachment[],
++): UserMessageImageAttachment[] {
++  const offsets = new Map<string, number>();
++  for (const attachment of composerAttachments) {
++    if (attachment.kind === "image" && attachment.inlineOffset !== undefined) {
++      offsets.set(attachment.metadata.id, attachment.inlineOffset);
++    }
++  }
++  return images.map((image) => {
++    const inlineOffset = offsets.get(image.id);
++    return inlineOffset === undefined ? image : { ...image, inlineOffset };
++  });
++}
+diff --git a/packages/app/src/composer/draft/create-flow.ts b/packages/app/src/composer/draft/create-flow.ts
+index 28ab74d..fb078d7 100644
+--- a/packages/app/src/composer/draft/create-flow.ts
++++ b/packages/app/src/composer/draft/create-flow.ts
+@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
+ import type { ComposerAttachment } from "@/attachments/types";
+ import {
+   resolveComposerAttachmentSubmitFormat,
++  buildTimelineImages,
+   splitComposerAttachmentsForSubmit,
+ } from "@/composer/attachments/submit";
+ import { isActiveCreateFlowForDraft, useCreateFlowStore } from "@/stores/create-flow-store";
+@@ -253,7 +254,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
+           supportsForgeAttachments: supportsForgeSearch,
+         }),
+       });
+-      const images = wirePayload.images;
++      const images = buildTimelineImages(wirePayload.images, attachments);
+ 
+       const hasAttachmentContent = images.length > 0 || wirePayload.attachments.length > 0;
+       if (!trimmedPrompt && !hasAttachmentContent && !allowEmptyText) {
+diff --git a/packages/app/src/composer/index.tsx b/packages/app/src/composer/index.tsx
+index 676aaf7..856af12 100644
+--- a/packages/app/src/composer/index.tsx
++++ b/packages/app/src/composer/index.tsx
+@@ -2725,6 +2725,7 @@ function ComposerContentImpl({
+         id,
+         fileName: fileName || "image",
+         byteSize,
++        metadata: attachment.metadata,
+         offset: attachment.inlineOffset,
+       });
+     }
+diff --git a/packages/app/src/composer/input/enhanced-editor.web.tsx b/packages/app/src/composer/input/enhanced-editor.web.tsx
+index ef2e34a..b2e08dd 100644
+--- a/packages/app/src/composer/input/enhanced-editor.web.tsx
++++ b/packages/app/src/composer/input/enhanced-editor.web.tsx
+@@ -16,6 +16,7 @@ import { defaultKeymap, history, historyField, historyKeymap } from "@codemirror
+ import type { EditingTextInputHandle } from "@/components/ui/text-input";
+ import { WORKSPACE_FILE_DRAG_MIME } from "@/attachments/workspace-file-drag";
+ import { findRecognizedSkillReferences } from "@/utils/agent-command-autocomplete";
++import { composerReferenceColors } from "@/composer/references/colors";
+ import type { EnhancedComposerEditorProps } from "./enhanced-editor.types";
+ import {
+   inlineImageWidgets,
+@@ -161,7 +162,7 @@ export const EnhancedComposerEditor = forwardRef<
+   EditingTextInputHandle,
+   EnhancedComposerEditorProps
+ >(function EnhancedComposerEditor(props, ref) {
+-  const skillColor = props.colorScheme === "dark" ? "#d6a4eb" : "#9251ab";
++  const { skill, imageText, imageBackground } = composerReferenceColors(props.colorScheme);
+   const container = useRef<HTMLDivElement | null>(null);
+   const editor = useRef<EditorView | null>(null);
+   const latest = useRef(props);
+@@ -376,8 +377,10 @@ export const EnhancedComposerEditor = forwardRef<
+       fontWeight: inputStyle?.fontWeight,
+       lineHeight: inputStyle?.lineHeight === undefined ? undefined : `${inputStyle.lineHeight}px`,
+       "--composer-placeholder-color": props.placeholderTextColor,
+-      "--composer-skill-color": skillColor,
++      "--composer-skill-color": skill,
++      "--composer-image-color": imageText,
++      "--composer-image-background": imageBackground,
+     };
+-  }, [props.style, props.placeholderTextColor, skillColor]);
++  }, [props.style, props.placeholderTextColor, skill, imageText, imageBackground]);
+   return <div ref={container} style={style} />;
+ });
+diff --git a/packages/app/src/composer/input/inline-image-widgets.web.ts b/packages/app/src/composer/input/inline-image-widgets.web.ts
+index ded05e0..14b85f4 100644
+--- a/packages/app/src/composer/input/inline-image-widgets.web.ts
++++ b/packages/app/src/composer/input/inline-image-widgets.web.ts
+@@ -1,9 +1,12 @@
+ import { StateEffect, StateField } from "@codemirror/state";
+ import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+ import type { InlineImageReference } from "@/composer/attachments/pending-inline-images";
++import { releaseAttachmentPreviewUrl, resolveAttachmentPreviewUrl } from "@/attachments/service";
+ import { formatFileSize } from "@/utils/format-file-size";
+ import type { InlineImageWidgets } from "./enhanced-editor.types";
+ 
++const previewCleanup = new WeakMap<HTMLElement, () => void>();
++
+ class ImageReferenceWidget extends WidgetType {
+   constructor(
+     private readonly image: InlineImageReference,
+@@ -17,6 +20,8 @@ class ImageReferenceWidget extends WidgetType {
+       this.image.id === other.image.id &&
+       this.image.fileName === other.image.fileName &&
+       this.image.byteSize === other.image.byteSize &&
++      this.image.metadata === other.image.metadata &&
++      this.image.preview === other.image.preview &&
+       this.controls.onRemove === other.controls.onRemove &&
+       this.controls.removeLabel === other.controls.removeLabel &&
+       this.controls.disabled === other.controls.disabled
+@@ -29,6 +34,39 @@ class ImageReferenceWidget extends WidgetType {
+     chip.className = "cm-composer-image";
+     chip.dataset.testid = "composer-inline-image";
+ 
++    const thumbnail = document.createElement("img");
++    thumbnail.className = "cm-composer-image-thumbnail";
++    thumbnail.alt = "";
++    thumbnail.draggable = false;
++    const { metadata, preview } = this.image;
++    if (metadata) {
++      let disposed = false;
++      let resolvedUrl: string | undefined;
++      void resolveAttachmentPreviewUrl(metadata)
++        .then((url) => {
++          if (disposed) {
++            void releaseAttachmentPreviewUrl({ attachment: metadata, url });
++            return;
++          }
++          resolvedUrl = url;
++          thumbnail.src = url;
++        })
++        .catch(() => {
++          // The name and remove action remain available when the preview cannot be loaded.
++        });
++      previewCleanup.set(chip, () => {
++        disposed = true;
++        if (resolvedUrl)
++          void releaseAttachmentPreviewUrl({ attachment: metadata, url: resolvedUrl });
++      });
++    } else if (typeof preview === "string") {
++      thumbnail.src = preview;
++    } else if (preview) {
++      const url = URL.createObjectURL(preview);
++      thumbnail.src = url;
++      previewCleanup.set(chip, () => URL.revokeObjectURL(url));
++    }
++
+     const label = document.createElement("span");
+     label.className = "cm-composer-image-label";
+     label.textContent =
+@@ -48,9 +86,14 @@ class ImageReferenceWidget extends WidgetType {
+       if (document.activeElement === remove) view.focus();
+       this.controls.onRemove(this.image.id);
+     });
+-    chip.append(label, remove);
++    chip.append(thumbnail, label, remove);
+     return chip;
+   }
++
++  destroy(dom: HTMLElement): void {
++    previewCleanup.get(dom)?.();
++    previewCleanup.delete(dom);
++  }
+ }
+ 
+ export const setInlineImageWidgets = StateEffect.define<InlineImageWidgets | undefined>();
+@@ -105,7 +148,15 @@ export const inlineImageWidgetTheme = EditorView.theme({
+     gap: "3px",
+     paddingInline: "4px",
+     borderRadius: "4px",
+-    backgroundColor: "color-mix(in srgb, currentColor 11%, transparent)",
++    color: "var(--composer-image-color)",
++    backgroundColor: "var(--composer-image-background)",
++  },
++  ".cm-composer-image-thumbnail": {
++    width: "1em",
++    height: "1em",
++    flexShrink: "0",
++    objectFit: "cover",
++    borderRadius: "3px",
+   },
+   ".cm-composer-image-label": {
+     overflow: "hidden",
+diff --git a/packages/app/src/composer/references/colors.ts b/packages/app/src/composer/references/colors.ts
+new file mode 100644
+index 0000000..b11ba1d
+--- /dev/null
++++ b/packages/app/src/composer/references/colors.ts
+@@ -0,0 +1,5 @@
++export function composerReferenceColors(colorScheme: "light" | "dark" | undefined) {
++  return colorScheme === "dark"
++    ? { skill: "#d6a4eb", imageText: "#a3d2ed", imageBackground: "#392b23" }
++    : { skill: "#9251ab", imageText: "#195b84", imageBackground: "#fff0e2" };
++}
+diff --git a/packages/app/src/composer/references/message-content.tsx b/packages/app/src/composer/references/message-content.tsx
+new file mode 100644
+index 0000000..0519904
+--- /dev/null
++++ b/packages/app/src/composer/references/message-content.tsx
+@@ -0,0 +1,149 @@
++import { Fragment, type ReactNode } from "react";
++import { Image as ImageIcon, Sparkles } from "lucide-react-native";
++import { withUnistyles } from "react-native-unistyles";
++import { useAttachmentPreviewUrl } from "@/attachments/use-attachment-preview-url";
++import type { UserMessageImageAttachment } from "@/types/stream";
++import type { RecognizedSkillReference } from "@/utils/agent-command-autocomplete";
++import { formatFileSize } from "@/utils/format-file-size";
++import { composerReferenceColors } from "./colors";
++
++interface MessageContentProps {
++  message: string;
++  skills: readonly RecognizedSkillReference[];
++  images: readonly UserMessageImageAttachment[];
++  openImageLabel: string;
++  onOpenImage: (image: UserMessageImageAttachment) => void;
++  colorScheme?: "light" | "dark";
++}
++
++function InlineImage({
++  image,
++  accessibilityLabel,
++  onOpen,
++  colors,
++}: {
++  image: UserMessageImageAttachment;
++  accessibilityLabel: string;
++  onOpen: MessageContentProps["onOpenImage"];
++  colors: ReturnType<typeof composerReferenceColors>;
++}) {
++  const preview = useAttachmentPreviewUrl(image);
++  const fileName = image.fileName || "image";
++  return (
++    <button
++      type="button"
++      data-testid="sent-inline-image"
++      aria-label={`${accessibilityLabel}: ${fileName}`}
++      title={fileName}
++      onClick={() => onOpen(image)}
++      style={{
++        display: "inline-flex",
++        alignItems: "center",
++        verticalAlign: "baseline",
++        gap: 4,
++        maxWidth: "100%",
++        color: colors.imageText,
++        background: colors.imageBackground,
++        fontFamily: "inherit",
++        fontSize: "0.94em",
++        fontWeight: 550,
++        lineHeight: 1.4,
++        padding: "0 4px",
++        border: 0,
++        borderRadius: 4,
++        cursor: "pointer",
++      }}
++    >
++      {preview.status === "ready" ? (
++        <img
++          src={preview.url}
++          alt=""
++          draggable={false}
++          style={{
++            width: "1em",
++            height: "1em",
++            borderRadius: 3,
++            objectFit: "cover",
++            flexShrink: 0,
++          }}
++        />
++      ) : (
++        <ImageIcon size="1em" color="currentColor" aria-hidden />
++      )}
++      <span style={{ whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
++        {fileName}
++      </span>
++      {image.byteSize != null ? (
++        <span style={{ fontSize: "0.76em", whiteSpace: "nowrap" }}>
++          {formatFileSize(image.byteSize)}
++        </span>
++      ) : null}
++    </button>
++  );
++}
++
++function MessageContent({
++  message,
++  skills,
++  images,
++  openImageLabel,
++  onOpenImage,
++  colorScheme,
++}: MessageContentProps) {
++  const colors = composerReferenceColors(colorScheme);
++  const inlineImages = images
++    .flatMap((image) =>
++      image.inlineOffset === undefined
++        ? []
++        : [{ image, offset: Math.max(0, Math.min(image.inlineOffset, message.length)) }],
++    )
++    .sort((left, right) => left.offset - right.offset);
++
++  let imageIndex = 0;
++  let cursor = 0;
++  const renderThrough = (end: number, includeEnd: boolean): ReactNode => {
++    const parts: ReactNode[] = [];
++    while (imageIndex < inlineImages.length) {
++      const { image, offset } = inlineImages[imageIndex];
++      if (offset > end || (offset === end && !includeEnd)) break;
++      parts.push(message.slice(cursor, offset));
++      parts.push(
++        <InlineImage
++          key={image.id}
++          image={image}
++          accessibilityLabel={openImageLabel}
++          onOpen={onOpenImage}
++          colors={colors}
++        />,
++      );
++      cursor = offset;
++      imageIndex++;
++    }
++    parts.push(message.slice(cursor, end));
++    cursor = end;
++    return parts;
++  };
++
++  return (
++    <>
++      {skills.map(({ start, end }) => {
++        const precedingText = renderThrough(start, true);
++        cursor = start + 1;
++        return (
++          <Fragment key={start}>
++            {precedingText}
++            <span data-testid="sent-inline-skill" style={{ color: colors.skill, fontWeight: 550 }}>
++              <Sparkles size="0.88em" strokeWidth={1.8} color="currentColor" aria-hidden />{" "}
++              {renderThrough(end, false)}
++            </span>
++          </Fragment>
++        );
++      })}
++      {renderThrough(message.length, true)}
++    </>
++  );
++}
++
++export const SentMessageContent = withUnistyles(MessageContent, (theme) => ({
++  colorScheme: theme.colorScheme,
++}));
+diff --git a/packages/app/src/composer/references/sent-images.ts b/packages/app/src/composer/references/sent-images.ts
+new file mode 100644
+index 0000000..981e8c3
+--- /dev/null
++++ b/packages/app/src/composer/references/sent-images.ts
+@@ -0,0 +1,58 @@
++import { z } from "zod";
++import { create } from "zustand";
++import { createJSONStorage, persist } from "zustand/middleware";
++import { AttachmentMetadataSchema } from "@/stores/draft-store/state";
++import type { UserMessageItem } from "@/types/stream";
++
++const sentImageSchema = AttachmentMetadataSchema.extend({
++  inlineOffset: z.number().int().nonnegative(),
++});
++const storedImagesSchema = z.object({
++  byMessage: z.record(z.string(), z.array(sentImageSchema)),
++});
++
++type SentImage = z.infer<typeof sentImageSchema>;
++type SentImages = z.infer<typeof storedImagesSchema>;
++
++export const useSentImages = create<SentImages>()(
++  persist(() => ({ byMessage: {} }), {
++    name: "paseo-sent-inline-images",
++    storage: createJSONStorage(() => localStorage),
++    merge: (stored, current) => storedImagesSchema.safeParse(stored).data ?? current,
++  }),
++);
++
++export function sentImagesKey(serverId: string, agentId: string, clientMessageId: string): string {
++  return JSON.stringify([serverId, agentId, clientMessageId]);
++}
++
++export function saveSentImages(serverId: string, agentId: string, message: UserMessageItem) {
++  if (!message.clientMessageId) return;
++  const images = (message.images ?? []).filter(
++    (image): image is SentImage => image.inlineOffset !== undefined,
++  );
++  if (images.length === 0) return;
++  const key = sentImagesKey(serverId, agentId, message.clientMessageId);
++  try {
++    useSentImages.setState(({ byMessage }) => ({ byMessage: { ...byMessage, [key]: images } }));
++  } catch (error) {
++    console.warn("[Composer] Could not save sent image positions", error);
++  }
++}
++
++export function forgetRejectedSentImages(
++  serverId: string,
++  agentId: string,
++  clientMessageId: string,
++) {
++  const key = sentImagesKey(serverId, agentId, clientMessageId);
++  const { byMessage } = useSentImages.getState();
++  if (!(key in byMessage)) return;
++  const next = { ...byMessage };
++  delete next[key];
++  try {
++    useSentImages.setState({ byMessage: next });
++  } catch (error) {
++    console.warn("[Composer] Could not remove rejected image positions", error);
++  }
++}
+diff --git a/packages/app/src/composer/submission/writer.ts b/packages/app/src/composer/submission/writer.ts
+index f8b4003..e346aa1 100644
+--- a/packages/app/src/composer/submission/writer.ts
++++ b/packages/app/src/composer/submission/writer.ts
+@@ -1,4 +1,5 @@
+ import type { MessageSubmissionWriter } from "@/composer/actions";
++import { forgetRejectedSentImages, saveSentImages } from "@/composer/references/sent-images";
+ import { useSessionStore } from "@/stores/session-store";
+ import {
+   appendSubmittedUserMessage,
+@@ -49,17 +50,25 @@ export function createMessageSubmissionWriter(serverId: string): MessageSubmissi
+   const supportsTrackedMessageSubmissions =
+     useSessionStore.getState().sessions[serverId]?.serverInfo?.features
+       ?.canonicalSubmittedPrompts === true;
+-  if (!supportsTrackedMessageSubmissions) {
+-    // COMPAT(canonicalSubmittedPrompts): added in v0.2.6; remove the gate after 2027-01-31 once daemon floor >= v0.2.6.
+-    return createUntrackedMessageSubmissionWriter(serverId);
+-  }
++  // COMPAT(canonicalSubmittedPrompts): added in v0.2.6; remove the gate after 2027-01-31 once daemon floor >= v0.2.6.
++  const writer = supportsTrackedMessageSubmissions
++    ? {
++        begin: useSessionStore.getState().beginAgentMessageSubmission.bind(null, serverId),
++        accept: useSessionStore.getState().acceptAgentMessageSubmission.bind(null, serverId),
++        reject: useSessionStore.getState().rejectAgentMessageSubmission.bind(null, serverId),
++      }
++    : createUntrackedMessageSubmissionWriter(serverId);
+   return {
+-    begin: (agentId, message) =>
+-      useSessionStore.getState().beginAgentMessageSubmission(serverId, agentId, message),
+-    accept: (agentId, clientMessageId) =>
+-      useSessionStore.getState().acceptAgentMessageSubmission(serverId, agentId, clientMessageId),
+-    reject: (agentId, clientMessageId) =>
+-      useSessionStore.getState().rejectAgentMessageSubmission(serverId, agentId, clientMessageId),
++    ...writer,
++    begin: (agentId, message) => {
++      writer.begin(agentId, message);
++      saveSentImages(serverId, agentId, message);
++    },
++    reject: (agentId, clientMessageId) => {
++      const result = writer.reject(agentId, clientMessageId);
++      if (result === "rejected") forgetRejectedSentImages(serverId, agentId, clientMessageId);
++      return result;
++    },
+   };
+ }
+ 
+@@ -68,5 +77,6 @@ export function handoffCreatedAgentMessageSubmission(
+   agentId: string,
+   message: UserMessageItem,
+ ): boolean {
++  saveSentImages(serverId, agentId, message);
+   return useSessionStore.getState().handoffCreatedAgentUserMessage(serverId, agentId, message);
+ }
+diff --git a/packages/app/src/stores/draft-store/index.ts b/packages/app/src/stores/draft-store/index.ts
+index b4596e1..8a64e69 100644
+--- a/packages/app/src/stores/draft-store/index.ts
++++ b/packages/app/src/stores/draft-store/index.ts
+@@ -9,6 +9,7 @@ import {
+   persistAttachmentFromFileUri,
+ } from "@/attachments/service";
+ import { collectRetainedAttachmentIds } from "@/attachments/gc-retention";
++import { useSentImages } from "@/composer/references/sent-images";
+ import { useCreateFlowStore } from "@/stores/create-flow-store";
+ import { useSessionStore, type SessionState } from "@/stores/session-store";
+ import { useWorkspaceAttachmentsStore } from "@/attachments/workspace-attachments-store";
+@@ -180,6 +181,10 @@ async function runAttachmentGc(): Promise<void> {
+     referencedIds.add(id);
+   }
+ 
++  for (const images of Object.values(useSentImages.getState().byMessage)) {
++    for (const image of images) referencedIds.add(image.id);
++  }
++
+   const pendingByDraftId = useCreateFlowStore.getState().pendingByDraftId;
+   for (const pendingCreate of Object.values(pendingByDraftId)) {
+     if (pendingCreate.lifecycle !== "active" || !pendingCreate.images) {
+diff --git a/packages/app/src/types/stream.ts b/packages/app/src/types/stream.ts
+index 8f6a572..9e65e34 100644
+--- a/packages/app/src/types/stream.ts
++++ b/packages/app/src/types/stream.ts
+@@ -92,7 +92,9 @@ export type StreamItem =
+   | PluginTimelineStreamItem
+   | TurnSummaryItem;
+ 
+-export type UserMessageImageAttachment = AttachmentMetadata;
++export interface UserMessageImageAttachment extends AttachmentMetadata {
++  inlineOffset?: number;
++}
+ 
+ export interface UserMessageItem {
+   /** Attribution added by presentation for received agent messages. */

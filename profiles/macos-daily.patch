@@ -1,0 +1,62 @@
+diff --git a/packages/desktop/electron-builder.yml b/packages/desktop/electron-builder.yml
+index 8634d1f..c1a851d 100644
+--- a/packages/desktop/electron-builder.yml
++++ b/packages/desktop/electron-builder.yml
+@@ -35,17 +35,14 @@ extraResources:
+     to: app-dist
+   - from: assets/editor-targets
+     to: editor-target-icons
+-publish:
+-  provider: github
+-  owner: getpaseo
+-  repo: paseo
+ mac:
+   artifactName: "Paseo-${version}-${arch}.${ext}"
+   minimumSystemVersion: "13.0.0"
+   category: public.app-category.developer-tools
+   icon: assets/icon.icns
+-  hardenedRuntime: true
+-  notarize: true
++  identity: "-"
++  hardenedRuntime: false
++  notarize: false
+   entitlements: build/entitlements.mac.plist
+   entitlementsInherit: build/entitlements.mac.inherit.plist
+   extraResources:
+diff --git a/packages/desktop/src/features/app-update-service.ts b/packages/desktop/src/features/app-update-service.ts
+index 3d42449..9682f1b 100644
+--- a/packages/desktop/src/features/app-update-service.ts
++++ b/packages/desktop/src/features/app-update-service.ts
+@@ -608,7 +608,7 @@ export function createAppUpdateService(deps: AppUpdateServiceDeps): AppUpdateSer
+       return {
+         installed: false,
+         version: currentVersion,
+-        message: "Auto-update is not available in development mode.",
++        message: "Install updates through the Composer Enhancement build workflow.",
+       };
+     }
+ 
+diff --git a/packages/desktop/src/features/auto-updater.ts b/packages/desktop/src/features/auto-updater.ts
+index fb949b9..fb22a3c 100644
+--- a/packages/desktop/src/features/auto-updater.ts
++++ b/packages/desktop/src/features/auto-updater.ts
+@@ -392,7 +392,8 @@ const appUpdatePacing = createAppUpdatePacing({
+ 
+ const appUpdateService = createAppUpdateService({
+   runtime: new ElectronAppUpdateRuntime(),
+-  isPackaged: () => app.isPackaged,
++  // The patched app is updated through the Composer Enhancement build workflow.
++  isPackaged: () => false,
+   now: () => Date.now(),
+   bucket: async (version) => rolloutBucket(await getStagingUserId(), version),
+   pacing: appUpdatePacing,
+@@ -427,8 +428,7 @@ const appUpdateService = createAppUpdateService({
+  * update cooldown. Call once when the app is ready. Never rejects.
+  */
+ export function startAppUpdatePacing(): Promise<void> {
+-  if (!app.isPackaged) return Promise.resolve();
+-  return appUpdatePacing.start();
++  return Promise.resolve();
+ }
+ 
+ export async function checkForAppUpdate({

@@ -27,7 +27,8 @@ const daemonHome = path.join(profile, "paseo-home");
 const bundledCli = path.join(resources, "bin/paseo");
 const pluginId = "composer-enhancement";
 const pluginSource = path.join(resources, "composer-enhancement-plugin");
-const testSentReferences = process.env.PASEO_TEST_SENT_REFERENCES === "1";
+const testPointerClose = process.env.PASEO_TEST_LIGHTBOX_CLOSE === "1";
+const testSentReferences = testPointerClose || process.env.PASEO_TEST_SENT_REFERENCES === "1";
 
 async function getLocalPort() {
   const socket = createServer();
@@ -276,37 +277,57 @@ try {
   }
   const composer = page.locator("[data-composer-input]:visible").first();
   await expect(composer).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
-  const prefix = testSentReferences ? "/ask-matt 请查看这张图 " : "before ";
-  const suffix = testSentReferences ? " 并说明问题" : "after";
+  const prefix = testSentReferences ? "/ask-matt 请查看两张图" : "before ";
+  const suffix = testSentReferences ? "；再比较差异" : "after";
   await composer.fill(prefix + suffix);
   if (testSentReferences) {
     await expect(composer.locator("[data-inline-skill]")).toHaveText("ask-matt");
   }
   for (const _ of suffix) await composer.press("ArrowLeft");
 
-  const handled = await composer.evaluate(
-    (element, { thumbnailData, fileName }) => {
-      const bytes = Uint8Array.from(atob(thumbnailData), (character) => character.charCodeAt(0));
-      const clipboardData = new DataTransfer();
-      clipboardData.items.add(new File([bytes], fileName, { type: "image/png" }));
-      const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
-      element.dispatchEvent(event);
-      return event.defaultPrevented;
-    },
-    {
-      thumbnailData:
-        "iVBORw0KGgoAAAANSUhEUgAAADAAAAAkCAIAAABAJy5dAAAAyklEQVR4nO3OsQ0CQQxE0W2HCijg+qABckR8nZASXUNUAQVwEhJCp8P2zNreDVb64Yz0yvJ4dlVpLhig3kCv+/G3xqCNxmIKBO1qVFMUSNDIpgEaoF5Bskl48aBpXjiTfCFBq+YTalL3DOirMZqgYNBG427CQLsaXxMAEjSOJitI1XiZTCCjxsWkgyBNvUkBEZpKkwSiNTWmcrmdiQ7XU1AMKE7DgEI1MChag4ESNAAoR2MFpWlMoEyNDkrWKKB8jQRqovkLaqVZewNvUwxIMCl60wAAAABJRU5ErkJggg==",
-      fileName: "image.png",
-    },
-  );
-  assert.ok(handled);
-  const image = composer.getByTestId("composer-inline-image");
+  const samplePng = {
+    preview:
+      "iVBORw0KGgoAAAANSUhEUgAAADAAAAAkCAIAAABAJy5dAAAAyklEQVR4nO3OsQ0CQQxE0W2HCijg+qABckR8nZASXUNUAQVwEhJCp8P2zNreDVb64Yz0yvJ4dlVpLhig3kCv+/G3xqCNxmIKBO1qVFMUSNDIpgEaoF5Bskl48aBpXjiTfCFBq+YTalL3DOirMZqgYNBG427CQLsaXxMAEjSOJitI1XiZTCCjxsWkgyBNvUkBEZpKkwSiNTWmcrmdiQ7XU1AMKE7DgEI1MChag4ESNAAoR2MFpWlMoEyNDkrWKKB8jQRqovkLaqVZewNvUwxIMCl60wAAAABJRU5ErkJggg==",
+    detail:
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  };
+  const pasteImage = async (fileName, thumbnailData) => {
+    const handled = await composer.evaluate(
+      (element, { thumbnailData, fileName }) => {
+        const bytes = Uint8Array.from(atob(thumbnailData), (character) => character.charCodeAt(0));
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File([bytes], fileName, { type: "image/png" }));
+        const event = new ClipboardEvent("paste", {
+          clipboardData,
+          bubbles: true,
+          cancelable: true,
+        });
+        element.dispatchEvent(event);
+        return event.defaultPrevented;
+      },
+      { thumbnailData, fileName },
+    );
+    assert.ok(handled);
+  };
+  await pasteImage("image.png", samplePng.preview);
+  if (testSentReferences) {
+    await composer.press("ArrowRight");
+    await pasteImage("detail.png", samplePng.detail);
+  }
+  const labels = composer.getByTestId("composer-inline-image");
+  const image = labels.first();
+  await expect(labels).toHaveCount(testSentReferences ? 2 : 1);
   await expect(composer).toHaveText(
-    testSentReferences ? /请查看这张图 .*image\.png.*并说明问题/ : /before .*image\.png.*after/,
+    testSentReferences
+      ? /请查看两张图.*image[.]png.*；.*detail[.]png.*再比较差异/
+      : /before .*image[.]png.*after/,
   );
-  await expect(image).toContainText(/image\.png · \d+(?:\.\d+)? (?:KB|B)/);
+  await expect(image).toContainText(/image[.]png · \d+(?:\.\d+)? (?:KB|B)/);
   if (testSentReferences) {
     await expectLoadedThumbnail(image);
+    await expectLoadedThumbnail(labels.nth(1));
+    await expect(labels.first()).toBeInViewport();
+    await expect(labels.nth(1)).toBeInViewport();
     const skillStyle = await composer.locator("[data-inline-skill]").evaluate((element) => {
       const { fontSize, fontWeight } = getComputedStyle(element);
       return { fontSize: Number.parseFloat(fontSize), fontWeight };
@@ -326,7 +347,7 @@ try {
     await expect(image).toHaveCSS("background-color", "rgb(237, 245, 255)");
   }
   const thumbnail = page.getByRole("button", { name: /^(Open image attachment|打开图片附件)$/ });
-  await expect(thumbnail).toHaveCount(1);
+  await expect(thumbnail).toHaveCount(testSentReferences ? 2 : 1);
   await page.screenshot({ path: path.join(artifacts, "composer-trial-inline-image.png") });
   if (testSentReferences) {
     await page.emulateMedia({ colorScheme: "dark" });
@@ -335,11 +356,16 @@ try {
     await page.emulateMedia({ colorScheme: "light" });
     await expect(image).toHaveCSS("color", "rgb(0, 87, 229)");
     await composer.press("Enter");
-    const row = page.getByTestId("user-message").filter({ hasText: "请查看这张图" });
+    const row = page.getByTestId("user-message").filter({ hasText: "请查看两张图" });
     const skill = row.getByTestId("sent-inline-skill");
-    const sentImage = row.getByTestId("sent-inline-image");
+    const sentLabels = row.getByTestId("sent-inline-image");
+    const sentImage = sentLabels.first();
     const assertSentReferences = async () => {
-      await expect(row).toHaveText(/ask-matt 请查看这张图 .*image\.png.*并说明问题/);
+      await expect(row).toHaveText(
+        /ask-matt 请查看两张图.*image[.]png.*；.*detail[.]png.*再比较差异/,
+      );
+      await expect(sentLabels).toHaveCount(2);
+      await expectLoadedThumbnail(sentLabels.nth(1));
       await expect(row).toHaveAttribute("aria-busy", "false");
       await expect(skill).toHaveText("ask-matt");
       await expect(skill.locator("svg")).toBeVisible();
@@ -402,7 +428,11 @@ try {
     await expect(sentImage).toHaveCSS("background-color", "rgb(25, 43, 68)");
     await sentImage.click();
     await expect(page.getByTestId("attachment-lightbox")).toBeVisible();
-    await page.keyboard.press("Escape");
+    if (testPointerClose) {
+      await page.getByTestId("attachment-lightbox-close").click({ timeout: 5_000 });
+    } else {
+      await page.keyboard.press("Escape");
+    }
     await expect(page.getByTestId("attachment-lightbox")).toHaveCount(0);
     await composer.fill("before after");
   } else {

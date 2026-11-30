@@ -153,7 +153,11 @@ try {
   await page.getByTestId("workspace-new-tab-menu-agent").filter({ visible: true }).first().click();
   const draft = "Draft saved before replacing Paseo";
   await composer().fill(draft);
-  await expect(composer()).toHaveValue(draft);
+  if ((await composer().getAttribute("contenteditable")) === "true") {
+    await expect(composer()).toHaveText(draft);
+  } else {
+    await expect(composer()).toHaveValue(draft);
+  }
   await composer().blur();
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem("paseo-drafts") ?? ""))

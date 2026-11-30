@@ -28,6 +28,14 @@
 
 验收细节和反馈入口见 [规格 #1](https://github.com/LC-86/Paseo-Plugins/issues/1)。
 
+改动涉及输入框和已发送消息时，用同一条含技能、两张图片和中文标点的消息验收两个界面。脚本通过 `ai-test` 在隔离 macOS 环境运行，输出输入框和发送后的配对截图，并检查刷新后的图片位置。
+
+```bash
+node scripts/macos-evidence.mjs verify references "/path/to/Paseo Composer Trial.app"
+```
+
+大图关闭按钮单独用 `verify lightbox` 检查鼠标点击。常规的 `references` 场景用 Escape 关闭大图。
+
 ## 日常版
 
 试用版验收通过后，用同一版本的源码构建日常版。
@@ -38,6 +46,12 @@
 
 日常包沿用 Paseo 的应用标识、桌面数据目录和 daemon。它使用本地签名，客户端更新通过本仓库的构建流程安装。升级时，先更新 `scripts/prepare-host.sh` 中固定的上游版本和提交，构建并验收试用版，再构建日常包。
 
-替换同版本的日常包前，可在 macOS 隔离环境运行 `scripts/smoke-macos-daily.mjs`。它用原版和日常包验证同一 daemon、工作区、已安装插件和未发送草稿能否跨替换保留。
+替换同版本的日常包前，可以在隔离 macOS 环境验证 daemon、工作区、已安装插件和未发送草稿能否保留。第二个包是当前正在使用的版本。
+
+```bash
+node scripts/macos-evidence.mjs verify replacement "/path/to/new/Paseo.app" "/path/to/current/Paseo.app"
+```
+
+构建脚本在 `.app` 同级输出 `.app.build.json`，记录本仓库提交、Paseo 上游提交、工作树状态和包指纹。验证命令先核对包指纹，再把实际测试归档的 SHA-256、运行编号和结果写入运行目录内的 `paseo-verification.json`。试用版与日常版的 `rendererSha256` 相同，表示这两个包的界面文件逐字节一致。
 
 插件和构建脚本采用 [MIT 许可证](LICENSE)。Paseo 源码补丁沿用 [Paseo 许可证](LICENSE-PASEO)。

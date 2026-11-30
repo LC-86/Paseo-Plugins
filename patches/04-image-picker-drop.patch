@@ -1,0 +1,484 @@
+diff --git a/packages/app/e2e/browser/composer-attachments.spec.ts b/packages/app/e2e/browser/composer-attachments.spec.ts
+index 8d978aa..2fe83fc 100644
+--- a/packages/app/e2e/browser/composer-attachments.spec.ts
++++ b/packages/app/e2e/browser/composer-attachments.spec.ts
+@@ -1,9 +1,11 @@
++import path from "node:path";
+ import { expect, test } from "../support/fixtures";
+ import { clickNewChat } from "../support/helpers/launcher";
+ import { expectComposerVisible } from "../support/helpers/composer";
+ import { expectAgentIdle } from "../support/helpers/agent-stream";
+ import {
+   openAttachmentMenu,
++  composerLocator,
+   expectAttachmentSheetRowsOnTitleRail,
+   openGithubPickerFromMenu,
+   attachImageFromMenu,
+@@ -29,6 +31,7 @@ import {
+   openGithubWorkspace,
+ } from "../support/helpers/composer";
+ import {
++  connectNewWorkspaceDaemonClient,
+   delayBrowserAgentCreatedStatus,
+   openNewWorkspaceComposer,
+ } from "../support/helpers/new-workspace";
+@@ -42,6 +45,7 @@ import { hasGithubAuth, createTempGithubRepo } from "../support/helpers/github-f
+ import { getServerId } from "../support/helpers/server-id";
+ import { openFileExplorer } from "../support/helpers/file-explorer";
+ import { attachFileFromMenu, controlFileUploadCompletion } from "../support/helpers/composer";
++import { installLocalDesktopHost } from "../support/helpers/local-desktop-host";
+ 
+ const MINIMAL_PNG = Buffer.from(
+   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+@@ -56,6 +60,141 @@ const TEST_JSON = {
+ };
+ 
+ test.describe("Composer attachments", () => {
++  test("places picked and dropped images in the draft and keeps their thumbnails independent", async ({
++    page,
++    withWorkspace,
++  }) => {
++    test.setTimeout(60_000);
++    const plugin = path.resolve(__dirname, "../../../../composer-enhancement-plugin");
++    const pluginId = "composer-enhancement";
++    await installLocalDesktopHost(page, plugin, "darwin");
++    const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
++    const previous = await client.getDaemonConfig();
++    const fixturePath = "/fixture/test.png";
++    const canceled = Promise.withResolvers<void>();
++    const opened = Promise.withResolvers<void>();
++    const picked = Promise.withResolvers<string>();
++    let choose = async (): Promise<string | null> => {
++      canceled.resolve();
++      return null;
++    };
++    await page.exposeFunction("chooseComposerImage", () => choose());
++
++    try {
++      await client.patchDaemonConfig({ pluginsEnabled: true });
++      await client.installDirectoryPlugin(plugin);
++      const workspace = await withWorkspace({ prefix: "inline-image-pick-drop-" });
++      await workspace.navigateTo();
++      await clickNewChat(page);
++      const input = composerLocator(page);
++      await expect(input).toHaveAttribute("contenteditable", "true");
++      await page.evaluate((fixtureBase64) => {
++        const desktop = window.paseoDesktop;
++        const invoke = desktop?.invoke;
++        const chooseImage = (
++          window as typeof window & {
++            chooseComposerImage?: () => Promise<string | null>;
++          }
++        ).chooseComposerImage;
++        if (!desktop || !invoke || !chooseImage) {
++          throw new Error("Desktop test bridge is unavailable");
++        }
++        const saved = new Map<string, string>();
++        desktop.dialog = { open: chooseImage };
++        desktop.invoke = async (command, args = {}) => {
++          if (command === "copy_attachment_file" || command === "write_attachment_base64") {
++            const encoded =
++              command === "copy_attachment_file" ? fixtureBase64 : String(args.base64);
++            const attachmentPath = `/fixture/attachments/${String(args.attachmentId)}`;
++            saved.set(attachmentPath, encoded);
++            return { path: attachmentPath, byteSize: atob(encoded).length };
++          }
++          if (command === "read_file_base64") return saved.get(String(args.path)) ?? "";
++          if (command === "delete_attachment_file") return saved.delete(String(args.path));
++          if (command === "garbage_collect_attachment_files") return 0;
++          return invoke(command, args);
++        };
++      }, MINIMAL_PNG.toString("base64"));
++
++      const references = input.getByTestId("composer-inline-image");
++      const previews = page.getByTestId("composer-image-attachment-pill");
++      const pickFromMenu = async () => {
++        await openAttachmentMenu(page);
++        await page.getByTestId("message-input-attachment-menu-item-image").click();
++      };
++      await input.fill("one two three");
++      await pickFromMenu();
++      await canceled.promise;
++      await expect(input).toHaveText("one two three");
++      await expect(previews).toHaveCount(0);
++
++      choose = () => {
++        opened.resolve();
++        return picked.promise;
++      };
++      await input.press("End");
++      for (let index = 0; index < "three".length; index++) await input.press("ArrowLeft");
++      await pickFromMenu();
++      await opened.promise;
++      await input.press("End");
++      picked.resolve(fixturePath);
++      await expect(previews).toHaveCount(1);
++      await expect(references).toHaveText([`test.png · ${MINIMAL_PNG.length} B×`]);
++      await expect(input).toHaveText(/^one two test\.png.*three$/);
++
++      await input.press("Home");
++      for (let index = 0; index < "one ".length; index++) await input.press("ArrowRight");
++      const landing = await input.evaluate(() => {
++        const selection = window.getSelection();
++        if (!selection?.rangeCount) throw new Error("Composer caret is unavailable");
++        const rect = selection.getRangeAt(0).getBoundingClientRect();
++        return { clientX: rect.x, clientY: rect.y + rect.height / 2 };
++      });
++      await input.press("End");
++      await dropFileOnComposer(page, TEST_IMAGE, { target: input, ...landing });
++      await expect(previews).toHaveCount(2);
++      await expect(input).toHaveText(/^one test\.png.*two test\.png.*three$/);
++      await references
++        .first()
++        .getByRole("button", { name: /Remove image attachment/ })
++        .click();
++      await expect(previews).toHaveCount(1);
++      await expect(input).toHaveText(/^one two test\.png.*three$/);
++
++      await input.press("Home");
++      const toolbar = page
++        .getByTestId("message-input-attach-button")
++        .filter({ visible: true })
++        .first();
++      const box = await toolbar.boundingBox();
++      if (!box) throw new Error("Composer toolbar position is unavailable");
++      await dropFileOnComposer(page, TEST_IMAGE, {
++        target: toolbar,
++        clientX: box.x + box.width / 2,
++        clientY: box.y + box.height / 2,
++      });
++      await expect(previews).toHaveCount(2);
++      await expect(input).toHaveText(/^test\.png.*one two test\.png.*three$/);
++      await removeAttachmentPill(page, "composer-image-attachment-pill", "Remove image attachment");
++      await expect(input).toHaveText(/^test\.png.*one two three$/);
++
++      await client.disablePlugin(pluginId);
++      await expect(input).toHaveValue("one two three");
++      await expect(references).toHaveCount(0);
++      await expect(previews).toHaveCount(1);
++      await pickFromMenu();
++      await expect(previews).toHaveCount(2);
++      await dropFileOnComposer(page, TEST_IMAGE);
++      await expect(previews).toHaveCount(3);
++      await expect(references).toHaveCount(0);
++    } finally {
++      picked.resolve(fixturePath);
++      await client.removePlugin(pluginId);
++      await client.patchDaemonConfig({ pluginsEnabled: previous.config.pluginsEnabled });
++      await client.close();
++    }
++  });
++
+   test("selected file shows a loading attachment until upload is acknowledged", async ({
+     page,
+     withWorkspace,
+diff --git a/packages/app/e2e/support/helpers/composer.ts b/packages/app/e2e/support/helpers/composer.ts
+index 3c29bc2..61c423c 100644
+--- a/packages/app/e2e/support/helpers/composer.ts
++++ b/packages/app/e2e/support/helpers/composer.ts
+@@ -1,4 +1,4 @@
+-import { expect, type Page } from "@playwright/test";
++import { expect, type Locator, type Page } from "@playwright/test";
+ import { buildHostWorkspaceRoute } from "@/utils/host-routes";
+ import { createTempGitRepo } from "./workspace";
+ import { connectSeedClient, type SeedDaemonClient } from "./seed-client";
+@@ -176,6 +176,7 @@ export async function attachFileFromMenu(
+ export async function dropFileOnComposer(
+   page: Page,
+   file: { name: string; mimeType: string; buffer: Buffer },
++  options?: { target: Locator; clientX: number; clientY: number },
+ ): Promise<void> {
+   const dataTransfer = await page.evaluateHandle(
+     ({ name, mimeType, base64 }) => {
+@@ -192,11 +193,13 @@ export async function dropFileOnComposer(
+     },
+   );
+ 
+-  const composerRoot = page.getByTestId("message-input-root").filter({ visible: true }).first();
+-  await expect(composerRoot).toBeVisible({ timeout: 10_000 });
+-  await composerRoot.dispatchEvent("dragenter", { dataTransfer });
+-  await composerRoot.dispatchEvent("dragover", { dataTransfer });
+-  await composerRoot.dispatchEvent("drop", { dataTransfer });
++  const target =
++    options?.target ?? page.getByTestId("message-input-root").filter({ visible: true }).first();
++  await expect(target).toBeVisible({ timeout: 10_000 });
++  const event = { dataTransfer, clientX: options?.clientX, clientY: options?.clientY };
++  await target.dispatchEvent("dragenter", event);
++  await target.dispatchEvent("dragover", event);
++  await target.dispatchEvent("drop", event);
+   await dataTransfer.dispose();
+ }
+ 
+diff --git a/packages/app/src/components/file-drop/file-drop-zone.test.tsx b/packages/app/src/components/file-drop/file-drop-zone.test.tsx
+new file mode 100644
+index 0000000..12e0c3c
+--- /dev/null
++++ b/packages/app/src/components/file-drop/file-drop-zone.test.tsx
+@@ -0,0 +1,49 @@
++// @vitest-environment jsdom
++
++import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import { FileDropZone } from "./file-drop-zone";
++import { useFileDrop } from "./use-file-drop";
++import type { DropLocation, DroppedItem, FileDropSink } from "./types";
++
++function DropTarget(sink: Pick<FileDropSink, "onImageFiles" | "onGenericFiles">) {
++  useFileDrop(sink);
++  return <div data-testid="drop-target" />;
++}
++
++afterEach(cleanup);
++
++it("delivers dropped raster files with their screen position and keeps generic uploads available", async () => {
++  const image = new File(["image"], "camera.png", { type: "image/png" });
++  const log = new File(["log"], "result.txt", { type: "text/plain" });
++  const images: { dropped: File[]; position: DropLocation }[] = [];
++  const files: DroppedItem[] = [];
++  const sink: FileDropSink = {
++    onImageFiles(dropped, position) {
++      images.push({ dropped, position });
++      return true;
++    },
++    onGenericFiles(dropped) {
++      files.push(...dropped);
++    },
++  };
++  render(
++    <FileDropZone>
++      <DropTarget onImageFiles={sink.onImageFiles} onGenericFiles={sink.onGenericFiles} />
++    </FileDropZone>,
++  );
++  await act(async () => {});
++
++  const drop = Object.assign(
++    new MouseEvent("drop", { bubbles: true, cancelable: true, clientX: 37, clientY: 58 }),
++    { dataTransfer: { files: [image, log], getData: () => "" } },
++  );
++  const target = screen.getByTestId("drop-target");
++  fireEvent(target, drop);
++
++  expect(images).toEqual([{ dropped: [image], position: { x: 37, y: 58, target } }]);
++  expect(files).toEqual([
++    { kind: "web-file", file: image },
++    { kind: "web-file", file: log },
++  ]);
++});
+diff --git a/packages/app/src/components/file-drop/types.ts b/packages/app/src/components/file-drop/types.ts
+index e9b80a0..2fc9c77 100644
+--- a/packages/app/src/components/file-drop/types.ts
++++ b/packages/app/src/components/file-drop/types.ts
+@@ -11,13 +11,21 @@ export interface DroppedPathItem {
+ }
+ export type DroppedItem = DroppedFileItem | DroppedPathItem;
+ 
++export interface DropLocation {
++  x: number;
++  y: number;
++  target: EventTarget | null;
++}
++
+ /**
+  * What a consumer (e.g. a composer) registers to receive files dropped onto the
+  * surrounding FileDropZone. Every file arrives raw via `onGenericFiles`; a sink that
+- * also provides `onFiles` gets its raster images persisted as attachments.
++ * also provides `onFiles` gets its raster images persisted as attachments. A DOM
++ * sink with `onImageFiles` can accept raw raster images at the drop point.
+  */
+ export interface FileDropSink {
+   onFiles?: (images: ImageAttachment[]) => void;
++  onImageFiles?: (files: File[], location: DropLocation) => boolean;
+   onGenericFiles?: (items: DroppedItem[]) => void;
+   onWorkspaceFile?: (payload: WorkspaceFileDragPayload) => void;
+ }
+diff --git a/packages/app/src/components/file-drop/use-drop-listeners.ts b/packages/app/src/components/file-drop/use-drop-listeners.ts
+index 2e3dc32..94df47b 100644
+--- a/packages/app/src/components/file-drop/use-drop-listeners.ts
++++ b/packages/app/src/components/file-drop/use-drop-listeners.ts
+@@ -254,6 +254,15 @@ export function useDropListeners({
+         }
+ 
+         const files = Array.from(e.dataTransfer?.files ?? []);
++        const { onFiles, onImageFiles } = sink;
++        const imageFiles = onFiles || onImageFiles ? files.filter(isRasterImageFile) : [];
++
++        // Capture the drop before generic uploads can focus the input or change the draft.
++        const handledImages =
++          onImageFiles &&
++          imageFiles.length > 0 &&
++          onImageFiles(imageFiles, { x: e.clientX, y: e.clientY, target: e.target });
++
+         const genericItems: DroppedItem[] = files.map((file) => ({
+           kind: "web-file",
+           file,
+@@ -263,10 +272,7 @@ export function useDropListeners({
+           sink.onGenericFiles(genericItems);
+         }
+ 
+-        const onFiles = sink.onFiles;
+-        const imageFiles = onFiles ? files.filter(isRasterImageFile) : [];
+-
+-        if (!onFiles || imageFiles.length === 0) return;
++        if (handledImages || !onFiles || imageFiles.length === 0) return;
+ 
+         try {
+           const attachments = await Promise.all(imageFiles.map(fileToImageAttachment));
+diff --git a/packages/app/src/composer/index.tsx b/packages/app/src/composer/index.tsx
+index 349c18a..906147e 100644
+--- a/packages/app/src/composer/index.tsx
++++ b/packages/app/src/composer/index.tsx
+@@ -75,7 +75,7 @@ import {
+ } from "@/stores/session-store";
+ import { useFilePicker } from "@/hooks/use-file-picker";
+ import { useFileDrop } from "@/components/file-drop/use-file-drop";
+-import type { DroppedItem } from "@/components/file-drop/types";
++import type { DropLocation, DroppedItem } from "@/components/file-drop/types";
+ import {
+   MessageInput,
+   type AttachmentMenuItem,
+@@ -184,7 +184,7 @@ import { insertAtSelection } from "@/composer/insert-text";
+ import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";
+ import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
+ import { droppedItemsToSelectedFiles } from "@/composer/attachments/drop";
+-import { getFileTypeLabel } from "@/attachments/file-types";
++import { getFileTypeLabel, resolveRasterImageMimeType } from "@/attachments/file-types";
+ import { Combobox, ComboboxItem, type ComboboxOption } from "@/components/ui/combobox";
+ import {
+   AttachmentFrame,
+@@ -1982,13 +1982,48 @@ function ComposerContentImpl({
+   );
+ 
+   const handlePickImage = useCallback(async () => {
++    const insertion = beginDraftImageInsertion();
++    if (insertion) {
++      try {
++        const images = await pickImages();
++        if (images?.length) await insertion.add(images);
++      } catch (error) {
++        console.error("[Composer] Failed to attach picked images:", error);
++        toastErrorRef.current(t("imageAttachmentPicker.failedToSelect"));
++      } finally {
++        insertion.cancel();
++      }
++      return;
++    }
+     const newImages = await pickAndPersistImages({
+       pickImages,
+       persister: composerImageAttachmentPersister,
+     });
+     if (newImages.length === 0) return;
+     addImages(newImages);
+-  }, [addImages, pickImages]);
++  }, [addImages, beginDraftImageInsertion, pickImages, t]);
++
++  const handleInlineImagesDropped = useCallback(
++    (files: File[], location: DropLocation) => {
++      const placement = messageInputRef.current?.getImageDropPlacement(location);
++      if (!placement) return false;
++      const insertion = beginDraftImageInsertion(placement.snapshot, placement.offset);
++      if (!insertion) return false;
++      const images = files.flatMap((file) => {
++        const mimeType = resolveRasterImageMimeType({ mimeType: file.type, path: file.name });
++        return mimeType
++          ? [{ source: { kind: "blob" as const, blob: file }, fileName: file.name, mimeType }]
++          : [];
++      });
++      void insertion.add(images).catch((error) => {
++        console.error("[Composer] Failed to attach dropped images:", error);
++        toastErrorRef.current(t("composer.errors.uploadFailed"));
++      });
++      focusInput();
++      return true;
++    },
++    [beginDraftImageInsertion, focusInput, t],
++  );
+ 
+   const handlePasteImage = useCallback(async () => {
+     const insertion = beginDraftImageInsertion();
+@@ -2726,6 +2761,7 @@ function ComposerContentImpl({
+   useFileDrop(
+     {
+       onFiles: handleImagesDropped,
++      onImageFiles: inlineImageEnabled ? handleInlineImagesDropped : undefined,
+       onGenericFiles: handleGenericFilesDropped,
+       onWorkspaceFile: handleWorkspaceFileDropped,
+     },
+diff --git a/packages/app/src/composer/input/enhanced-editor.web.tsx b/packages/app/src/composer/input/enhanced-editor.web.tsx
+index 0361c47..05a26da 100644
+--- a/packages/app/src/composer/input/enhanced-editor.web.tsx
++++ b/packages/app/src/composer/input/enhanced-editor.web.tsx
+@@ -13,6 +13,7 @@ import {
+ import { Decoration, EditorView, WidgetType, keymap, placeholder } from "@codemirror/view";
+ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+ import type { EditingTextInputHandle } from "@/components/ui/text-input";
++import { WORKSPACE_FILE_DRAG_MIME } from "@/attachments/workspace-file-drag";
+ import { findRecognizedSkillReferences } from "@/utils/agent-command-autocomplete";
+ import type { EnhancedComposerEditorProps } from "./enhanced-editor.types";
+ import {
+@@ -206,6 +207,13 @@ export const EnhancedComposerEditor = forwardRef<
+                 });
+                 return event.defaultPrevented;
+               },
++              drop(event) {
++                // Keep files in Paseo's attachment drop zone. CodeMirror otherwise reads them as text.
++                return Boolean(
++                  event.dataTransfer?.files.length ||
++                  event.dataTransfer?.types.includes(WORKSPACE_FILE_DRAG_MIME),
++                );
++              },
+               focus() {
+                 latest.current.onFocus();
+                 return false;
+@@ -311,7 +319,13 @@ export const EnhancedComposerEditor = forwardRef<
+         if (!view) return;
+         view.dispatch(view.state.replaceSelection(text));
+       },
+-      positionAtPoint: (x, y) => editor.current?.posAtCoords({ x, y }) ?? null,
++      positionAtPoint: (x, y) => {
++        const view = editor.current;
++        const position = view?.posAndSideAtCoords({ x, y });
++        if (!view || !position) return null;
++        const caret = view.coordsAtPos(position.pos, position.assoc);
++        return caret && y >= caret.top && y <= caret.bottom ? position.pos : null;
++      },
+     }),
+     [],
+   );
+diff --git a/packages/app/src/composer/input/input.tsx b/packages/app/src/composer/input/input.tsx
+index 527ebb3..0b0e33a 100644
+--- a/packages/app/src/composer/input/input.tsx
++++ b/packages/app/src/composer/input/input.tsx
+@@ -65,6 +65,7 @@ import {
+   type ClipboardImageFile,
+ } from "@/utils/image-attachments-from-files";
+ import type { ComposerAttachment } from "@/attachments/types";
++import type { DropLocation } from "@/components/file-drop/types";
+ import type { ComposerTextEdit } from "@/composer/attachments/inline-image-positions";
+ import type { ImageAttachment, MessagePayload, TextReplacement } from "@/composer/types";
+ import { focusWithRetries } from "@/utils/web-focus";
+@@ -248,6 +249,9 @@ export interface MessageInputRef {
+   isFocused: () => boolean;
+   getText: () => string;
+   getInputSnapshot: () => ComposerInputSnapshot;
++  getImageDropPlacement: (
++    location: DropLocation,
++  ) => { snapshot: ComposerInputSnapshot; offset?: number } | null;
+   replaceText: (text: string, selection?: { start: number; end: number }) => void;
+   /** Clamped to the text the input holds. */
+   setSelection: (selection: { start: number; end: number }) => void;
+@@ -1592,6 +1596,15 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
+       },
+       getText: () => textInputRef.current?.getText() ?? valueRef.current,
+       getInputSnapshot,
++      getImageDropPlacement: ({ x, y, target }) => {
++        const root = rootRef.current;
++        if (!isWeb || !(root instanceof HTMLElement) || !(target instanceof Node)) return null;
++        if (!root.contains(target)) return null;
++        const input = textInputRef.current;
++        const editor = getTextInputNativeElement(input);
++        const offset = editor?.contains(target) ? input?.positionAtPoint?.(x, y) : undefined;
++        return { snapshot: getInputSnapshot(), offset: offset ?? undefined };
++      },
+       replaceText,
+       setSelection: (selection) => {
+         const text = textInputRef.current?.getText() ?? valueRef.current;

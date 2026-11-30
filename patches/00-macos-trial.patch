@@ -134,7 +134,7 @@ index fb949b9..be22210 100644
    bucket: async (version) => rolloutBucket(await getStagingUserId(), version),
    pacing: appUpdatePacing,
 diff --git a/packages/desktop/src/main.ts b/packages/desktop/src/main.ts
-index 5693cf8..17cc9f0 100644
+index 5693cf8..e31ede4 100644
 --- a/packages/desktop/src/main.ts
 +++ b/packages/desktop/src/main.ts
 @@ -5,7 +5,6 @@ process.emitWarning = (() => {}) as typeof process.emitWarning;
@@ -183,7 +183,7 @@ index 5693cf8..17cc9f0 100644
  log.info("[desktop] app startup", {
    version: app.getVersion(),
    platform: process.platform,
-@@ -299,40 +300,25 @@ function installBrowserWindowOpenHandler(input: {
+@@ -299,40 +300,29 @@ function installBrowserWindowOpenHandler(input: {
    });
  }
  
@@ -223,7 +223,14 @@ index 5693cf8..17cc9f0 100644
 -        timeout: 3000,
 -        windowsHide: true,
 -      }).trim(),
--    );
++    writeFileSync(
++      path.join(trialDaemonHome, "config.json"),
++      JSON.stringify(config, null, 2) + "\n",
++      {
++        flag: "wx",
++        mode: 0o600,
++      },
+     );
 -    const isWorktree = path.resolve(topLevel, ".git") !== commonDir;
 -    if (isWorktree) {
 -      app.setPath("userData", path.join(app.getPath("appData"), `Paseo-${devWorktreeName}`));
@@ -233,16 +240,12 @@ index 5693cf8..17cc9f0 100644
 -    }
 -  } catch {
 -    devWorktreeName = null;
-+    writeFileSync(path.join(trialDaemonHome, "config.json"), JSON.stringify(config, null, 2) + "\n", {
-+      flag: "wx",
-+      mode: 0o600,
-+    });
 +  } catch (error) {
 +    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
    }
  }
  
-@@ -710,7 +696,7 @@ async function createWindow(
+@@ -710,7 +700,7 @@ async function createWindow(
      ? clampWindowStateToWorkAreas(savedWindowState, getWorkAreasPrimaryFirst())
      : null;
  
@@ -251,7 +254,7 @@ index 5693cf8..17cc9f0 100644
    const browserHostLabel = `${browserHostComputerName} · Window ${++browserHostWindowNumber} (${browserHostSessionCode})`;
    const mainWindow = new BrowserWindow({
      title,
-@@ -960,8 +946,8 @@ async function bootstrap(): Promise<void> {
+@@ -960,8 +950,8 @@ async function bootstrap(): Promise<void> {
      return;
    }
  
@@ -261,7 +264,7 @@ index 5693cf8..17cc9f0 100644
  
    const appDistDir = getAppDistDir();
    protocol.handle(APP_SCHEME, (request) => {
-@@ -1051,7 +1037,10 @@ async function bootstrap(): Promise<void> {
+@@ -1051,7 +1041,10 @@ async function bootstrap(): Promise<void> {
  void runDesktopStartup({
    hasPendingGuiLaunchRequest: Boolean(pendingOpenProjectPath || pendingAgentNavigation),
    runCliPassthroughIfRequested,
@@ -273,7 +276,7 @@ index 5693cf8..17cc9f0 100644
    bootstrapGui: bootstrap,
  }).catch((error) => {
    const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
-@@ -1080,22 +1069,7 @@ const quitLifecycle = createQuitLifecycle({
+@@ -1080,22 +1073,7 @@ const quitLifecycle = createQuitLifecycle({
        stopDaemon: () => stopDesktopDaemonViaCli("quit"),
        showShutdownFeedback: showDaemonShutdownDialog,
      }),

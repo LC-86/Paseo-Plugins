@@ -22,7 +22,7 @@ for patch in "$repo"/patches/*.patch; do
 done
 
 plugin="$repo/plugins/composer-enhancement"
-if [[ -f "$plugin/paseo-plugin.json" ]]; then
-  mkdir "$checkout/composer-enhancement-plugin"
-  cp -R "$plugin/." "$checkout/composer-enhancement-plugin/"
-fi
+test -f "$plugin/paseo-plugin.json"
+mkdir "$checkout/composer-enhancement-plugin"
+tar -C "$plugin" --exclude=node_modules --exclude=.git -cf - . |
+  tar -C "$checkout/composer-enhancement-plugin" -xf -

@@ -134,7 +134,7 @@ index fb949b9..be22210 100644
    bucket: async (version) => rolloutBucket(await getStagingUserId(), version),
    pacing: appUpdatePacing,
 diff --git a/packages/desktop/src/main.ts b/packages/desktop/src/main.ts
-index 5693cf8..ffa3093 100644
+index 5693cf8..6a85942 100644
 --- a/packages/desktop/src/main.ts
 +++ b/packages/desktop/src/main.ts
 @@ -5,7 +5,6 @@ process.emitWarning = (() => {}) as typeof process.emitWarning;
@@ -254,7 +254,18 @@ index 5693cf8..ffa3093 100644
    const browserHostLabel = `${browserHostComputerName} · Window ${++browserHostWindowNumber} (${browserHostSessionCode})`;
    const mainWindow = new BrowserWindow({
      title,
-@@ -960,8 +950,8 @@ async function bootstrap(): Promise<void> {
+@@ -749,10 +739,6 @@ async function createWindow(
+     browserKeyboard.detachHost(webContentsId);
+   });
+ 
+-  if (devWorktreeName) {
+-    app.dock?.setBadge(devWorktreeName);
+-  }
+-
+   if (restoredWindowState?.isMaximized) {
+     mainWindow.maximize();
+   }
+@@ -960,8 +946,8 @@ async function bootstrap(): Promise<void> {
      return;
    }
  
@@ -264,7 +275,7 @@ index 5693cf8..ffa3093 100644
  
    const appDistDir = getAppDistDir();
    protocol.handle(APP_SCHEME, (request) => {
-@@ -1051,7 +1041,10 @@ async function bootstrap(): Promise<void> {
+@@ -1051,7 +1037,10 @@ async function bootstrap(): Promise<void> {
  void runDesktopStartup({
    hasPendingGuiLaunchRequest: Boolean(pendingOpenProjectPath || pendingAgentNavigation),
    runCliPassthroughIfRequested,
@@ -276,7 +287,7 @@ index 5693cf8..ffa3093 100644
    bootstrapGui: bootstrap,
  }).catch((error) => {
    const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
-@@ -1080,22 +1073,7 @@ const quitLifecycle = createQuitLifecycle({
+@@ -1080,22 +1069,7 @@ const quitLifecycle = createQuitLifecycle({
        stopDaemon: () => stopDesktopDaemonViaCli("quit"),
        showShutdownFeedback: showDaemonShutdownDialog,
      }),

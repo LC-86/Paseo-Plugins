@@ -100,6 +100,8 @@ try {
   await page.getByText(/^(Install from source|从来源安装)$/).click();
   await page.getByTestId("plugin-source-input").fill(pluginSource);
   await page.getByTestId("plugin-install-confirm").click();
+  const installedTab = page.getByRole("button", { name: /^(Installed|已安装)/ });
+  await installedTab.click();
   const row = page.getByTestId(`plugin-row-${pluginId}`);
   await expect(row).toBeVisible({ timeout: 60_000 });
   await expect.poll(async () => (await cli("plugin", "ls", pluginId))[0]?.status).toBe("running");
@@ -124,6 +126,7 @@ try {
   await page.screenshot({ path: path.join(artifacts, "composer-trial-plugin-settings.png") });
 
   await page.goto(gallery);
+  await installedTab.click();
   const toggle = row.getByRole("switch");
   await expect(toggle).toBeChecked();
   await toggle.click();

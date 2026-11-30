@@ -143,6 +143,7 @@ try {
   const [context] = browser.contexts();
   page = context.pages()[0] ?? (await context.waitForEvent("page"));
   await page.waitForFunction(() => window.paseoDesktop?.platform === "darwin");
+  await page.emulateMedia({ colorScheme: "light" });
 
   const status = () => page.evaluate(() => window.paseoDesktop.invoke("desktop_daemon_status"));
   await expect.poll(status, { timeout: 60_000 }).toMatchObject({
@@ -304,11 +305,20 @@ try {
     testSentReferences ? /请查看这张图 .*image\.png.*并说明问题/ : /before .*image\.png.*after/,
   );
   await expect(image).toContainText(/image\.png · \d+ B/);
-  if (testSentReferences) await expectLoadedThumbnail(image);
+  if (testSentReferences) {
+    await expectLoadedThumbnail(image);
+    await expect(image).toHaveCSS("color", "rgb(0, 87, 229)");
+    await expect(image).toHaveCSS("background-color", "rgb(237, 245, 255)");
+  }
   const thumbnail = page.getByRole("button", { name: /^(Open image attachment|打开图片附件)$/ });
   await expect(thumbnail).toHaveCount(1);
   await page.screenshot({ path: path.join(artifacts, "composer-trial-inline-image.png") });
   if (testSentReferences) {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(image).toHaveCSS("color", "rgb(121, 180, 255)");
+    await expect(image).toHaveCSS("background-color", "rgb(25, 43, 68)");
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect(image).toHaveCSS("color", "rgb(0, 87, 229)");
     await composer.press("Enter");
     const row = page.getByTestId("user-message").filter({ hasText: "请查看这张图" });
     const skill = row.getByTestId("sent-inline-skill");
@@ -319,8 +329,8 @@ try {
       await expect(skill).toHaveText("ask-matt");
       await expect(skill.locator("svg")).toBeVisible();
       await expect(skill).toHaveCSS("color", "rgb(146, 81, 171)");
-      await expect(sentImage).toHaveCSS("background-color", "rgb(255, 240, 226)");
-      await expect(sentImage).toHaveCSS("color", "rgb(25, 91, 132)");
+      await expect(sentImage).toHaveCSS("background-color", "rgb(237, 245, 255)");
+      await expect(sentImage).toHaveCSS("color", "rgb(0, 87, 229)");
       await expectLoadedThumbnail(sentImage);
       const bounds = await sentImage.locator("img").boundingBox();
       assert.ok(bounds && bounds.width >= 10 && bounds.width < 22);
@@ -348,9 +358,13 @@ try {
       path: path.join(artifacts, "composer-trial-sent-references.png"),
       clip: { x: body.x - 26, y: body.y - 26, width: body.width + 52, height: body.height + 52 },
     });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(sentImage).toHaveCSS("color", "rgb(121, 180, 255)");
+    await expect(sentImage).toHaveCSS("background-color", "rgb(25, 43, 68)");
     await sentImage.click();
     await expect(page.getByTestId("attachment-lightbox")).toBeVisible();
-    await page.getByTestId("attachment-lightbox-close").click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("attachment-lightbox")).toHaveCount(0);
     await composer.fill("before after");
   } else {
     await image.getByRole("button").click();

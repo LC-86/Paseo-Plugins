@@ -1,0 +1,752 @@
+diff --git a/packages/app/e2e/browser/composer-autocomplete.spec.ts b/packages/app/e2e/browser/composer-autocomplete.spec.ts
+index e3012e7..92b3f42 100644
+--- a/packages/app/e2e/browser/composer-autocomplete.spec.ts
++++ b/packages/app/e2e/browser/composer-autocomplete.spec.ts
+@@ -2,6 +2,7 @@ import path from "node:path";
+ import { buildHostWorkspaceRoute } from "@/utils/host-routes";
+ import {
+   createAgentTabFromMenu,
++  selectWorkspaceTab,
+   waitForWorkspaceTabsVisible,
+ } from "../support/helpers/workspace-tabs";
+ import { seedAgentProfiles, expectHostAgentProfiles } from "../support/helpers/agent-profiles";
+@@ -11,6 +12,7 @@ import { expectVisibleAgentSurfacesIdle } from "../support/helpers/agent-stream"
+ import { expect, test, type Page } from "../support/fixtures";
+ import {
+   attachFileFromMenu,
++  openAttachmentMenu,
+   composerLocator,
+   expectComposerVisible,
+ } from "../support/helpers/composer";
+@@ -273,6 +275,25 @@ async function expectSingleCurrentWorkspaceDeckEntry(
+   });
+ }
+ 
++async function readInlineReferenceOrder(input: ReturnType<typeof composerLocator>, sent: boolean) {
++  const selector = sent
++    ? '[data-testid="sent-inline-agent"], [data-testid="sent-inline-skill"], [data-testid="sent-inline-image"]'
++    : '[data-inline-agent], [data-inline-skill], [data-testid="composer-inline-image"]';
++  return input
++    .locator(selector)
++    .evaluateAll((nodes) =>
++      nodes.map(
++        (node) =>
++          node.getAttribute("data-inline-agent") ??
++          node.getAttribute("data-profile-id") ??
++          (node.hasAttribute("data-inline-skill") ||
++          node.getAttribute("data-testid") === "sent-inline-skill"
++            ? "skill"
++            : "image"),
++      ),
++    );
++}
++
+ async function openReadyMockAgent(
+   page: Page,
+   options?: { expectWorkspaceTab?: boolean },
+@@ -804,6 +825,327 @@ test.describe("Composer autocomplete", () => {
+     }
+   });
+ 
++  test("edits independent repeated and same-name Agent references with undo and redo", async ({
++    page,
++  }) => {
++    const plugin = path.resolve(__dirname, "../../../../composer-enhancement-plugin");
++    await installLocalDesktopHost(page, plugin, "darwin");
++    const configured = [
++      {
++        id: "review-blue",
++        name: "审核员",
++        provider: "codex",
++        model: "gpt-5",
++        icon: "code",
++        color: "blue",
++      },
++      {
++        id: "review-red",
++        name: "审核员",
++        provider: "codex",
++        model: "gpt-5-mini",
++        icon: "bug",
++        color: "red",
++      },
++    ];
++    const profiles = await seedAgentProfiles(configured);
++    const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
++    const previous = await client.getDaemonConfig();
++    try {
++      await client.patchDaemonConfig({ pluginsEnabled: true });
++      await client.installDirectoryPlugin(plugin);
++      const agent = await openReadyMockAgent(page);
++      try {
++        const input = composerLocator(page);
++        const menu = page.getByTestId("composer-autocomplete-popover");
++        await input.fill("@审核");
++        await expect(menu.getByText("审核员", { exact: true })).toHaveCount(2);
++        await expect(menu.getByText("codex · gpt-5", { exact: true })).toBeVisible();
++        await expect(menu.getByText("codex · gpt-5-mini", { exact: true })).toBeVisible();
++        await menu.getByText("codex · gpt-5", { exact: true }).click();
++        await page.keyboard.insertText("调查， @审核");
++        await menu.getByText("codex · gpt-5-mini", { exact: true }).click();
++        await page.keyboard.insertText("复查， @审核");
++        await menu.getByText("codex · gpt-5", { exact: true }).click();
++        const blue = input.locator('[data-inline-agent="review-blue"]');
++        const red = input.locator('[data-inline-agent="review-red"]');
++        await expect(blue).toHaveCount(2);
++        await expect(red).toHaveCount(1);
++        await expect(input).toHaveText("审核员 调查， 审核员 复查， 审核员 ");
++        await input.press("Backspace");
++        await input.press("Backspace");
++        await expect(blue).toHaveCount(1);
++        await expect(red).toHaveCount(1);
++        await input.press("Control+z");
++        await expect(blue).toHaveCount(2);
++        await expect(red).toHaveCount(1);
++        await input.press("Control+Shift+Z");
++        await expect(blue).toHaveCount(1);
++        await expect(red).toHaveCount(1);
++        await expect(input).toHaveText("审核员 调查， 审核员 复查， ");
++        await expect(blue).toHaveCSS("color", "rgb(57, 100, 158)");
++        await expect(red).toHaveCSS("color", "rgb(156, 66, 67)");
++        expect(await blue.locator("svg").innerHTML()).not.toBe(
++          await red.locator("svg").innerHTML(),
++        );
++        // A real mouse selection edits surrounding text without changing either identity.
++        const rangeBox = await input.evaluate((element) => {
++          const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
++          let node = walker.nextNode();
++          while (node && !node.textContent?.includes("调查")) node = walker.nextNode();
++          if (!node) throw new Error("Draft text is missing");
++          const from = node.textContent!.indexOf("调查");
++          const range = document.createRange();
++          range.setStart(node, from);
++          range.setEnd(node, from + 2);
++          const box = range.getBoundingClientRect();
++          return { left: box.left, right: box.right, y: box.top + box.height / 2 };
++        });
++        await page.mouse.move(rangeBox.left, rangeBox.y);
++        await page.mouse.down();
++        await page.mouse.move(rangeBox.right, rangeBox.y, { steps: 8 });
++        await page.mouse.up();
++        expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("调查");
++        await page.keyboard.insertText("核查");
++        await expect(input).toContainText("核查");
++        await expect(blue).toHaveCount(1);
++        await expect(red).toHaveCount(1);
++        await input.press("Control+z");
++        await expect(input).toContainText("调查");
++        await input.press("Control+Shift+Z");
++        await expect(input).toContainText("核查");
++        await input.press("Control+End");
++        await page.keyboard.insertText("普通审核员");
++        await expect(input.locator("[data-inline-agent]")).toHaveCount(2);
++        await input.press("Enter");
++        const sent = page.getByTestId("sent-inline-agent");
++        await expect(sent).toHaveText(["审核员", "审核员"]);
++        await expect(sent.nth(0)).toHaveAttribute("data-profile-id", "review-blue");
++        await expect(sent.nth(1)).toHaveAttribute("data-profile-id", "review-red");
++        await page.reload();
++        await expect(sent).toHaveText(["审核员", "审核员"]);
++        await expect(sent.nth(0)).toHaveCSS("color", "rgb(57, 100, 158)");
++        await expect(sent.nth(1)).toHaveCSS("color", "rgb(156, 66, 67)");
++        await expect(sent.locator("svg")).toHaveCount(2);
++        await expect(page.getByTestId("user-message")).toContainText("普通审核员");
++        await expectHostAgentProfiles(configured);
++      } catch (error) {
++        await page.screenshot({ path: test.info().outputPath("multiple-agent-edit-failure.png") });
++        throw error;
++      } finally {
++        await agent.cleanup();
++      }
++    } finally {
++      await client.removePlugin("composer-enhancement");
++      await client.patchDaemonConfig({ pluginsEnabled: previous.config.pluginsEnabled });
++      await client.close();
++      await profiles.restore();
++    }
++  });
++
++  test("edits mixed Agent references with IME, two images and skills across conversations and refresh", async ({
++    page,
++  }) => {
++    test.setTimeout(120_000);
++    const plugin = path.resolve(__dirname, "../../../../composer-enhancement-plugin");
++    await installLocalDesktopHost(page, plugin, "darwin");
++    await installListCommandsStub(page, () => ({
++      commands: [
++        { name: "tdd", description: "Test-driven development", argumentHint: "", kind: "skill" },
++      ],
++      error: null,
++    }));
++    const configured = [
++      {
++        id: "mixed-investigator",
++        name: "代码调查员",
++        provider: "codex",
++        icon: "search",
++        color: "blue",
++      },
++      { id: "mixed-reviewer", name: "审核员", provider: "codex", icon: "code", color: "red" },
++    ];
++    const profiles = await seedAgentProfiles(configured);
++    const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
++    const previous = await client.getDaemonConfig();
++    try {
++      await client.patchDaemonConfig({ pluginsEnabled: true });
++      await client.installDirectoryPlugin(plugin);
++      const agent = await seedMockAgentWorkspace({
++        repoPrefix: "mixed-agents-",
++        title: "Mixed Agent references",
++      });
++      try {
++        await openAgentRoute(page, agent);
++        await expectComposerVisible(page);
++        const input = composerLocator(page);
++        const menu = page.getByTestId("composer-autocomplete-popover");
++        const refs = input.locator("[data-inline-agent]");
++        const images = input.getByTestId("composer-inline-image");
++        const previews = page
++          .getByTestId("composer-image-attachment-pill")
++          .filter({ visible: true });
++        const originalTab = page
++          .getByTestId(`workspace-tab-agent_${agent.agentId}`)
++          .filter({ visible: true });
++        await input.fill("@审");
++        await expect(menu.getByText("审核员", { exact: true })).toBeVisible();
++        const ime = await page.context().newCDPSession(page);
++        try {
++          await ime.send("Input.imeSetComposition", {
++            text: "he",
++            selectionStart: 2,
++            selectionEnd: 2,
++          });
++          await input.dispatchEvent("keydown", {
++            key: "Enter",
++            code: "Enter",
++            isComposing: true,
++            keyCode: 229,
++          });
++          await expect(refs).toHaveCount(0);
++          await expect(page.getByTestId("user-message")).toHaveCount(0);
++          await ime.send("Input.insertText", { text: "核" });
++          await expect(input).toHaveText("@审核");
++          await expect(refs).toHaveCount(0);
++        } finally {
++          await ime.detach();
++        }
++        await input.press("Tab");
++        await expect(refs).toHaveText("审核员");
++        await input.press("Control+a");
++        await input.press("Backspace");
++        await page.keyboard.type("@代码");
++        await menu.getByText("代码调查员", { exact: true }).click();
++        await page.keyboard.insertText("调查， $td");
++        await menu.getByText("$tdd", { exact: true }).click();
++        // Native storage is the test boundary; keep bytes addressable through the real attachment UI.
++        await page.evaluate((fixture) => {
++          const desktop = window.paseoDesktop;
++          const invoke = desktop?.invoke;
++          if (!desktop || !invoke) throw new Error("Desktop bridge is unavailable");
++          let picked = 0;
++          const saved = new Map<string, string>();
++          desktop.dialog = {
++            open: async () => `/fixture/${++picked === 1 ? "before" : "after"}.png`,
++          };
++          desktop.invoke = async (command, args = {}) => {
++            if (command === "copy_attachment_file" || command === "write_attachment_base64") {
++              const bytes = command === "copy_attachment_file" ? fixture : String(args.base64);
++              const file = `/fixture/attachments/${String(args.attachmentId)}`;
++              saved.set(file, bytes);
++              return { path: file, byteSize: atob(bytes).length };
++            }
++            if (command === "read_file_base64") return saved.get(String(args.path)) ?? "";
++            if (command === "delete_attachment_file") return saved.delete(String(args.path));
++            if (command === "garbage_collect_attachment_files") return 0;
++            return invoke(command, args);
++          };
++        }, "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X1r0AAAAASUVORK5CYII=");
++        await openAttachmentMenu(page);
++        await page.getByTestId("message-input-attachment-menu-item-image").click();
++        await expect(images).toHaveCount(1);
++        await input.focus();
++        await page.keyboard.insertText("看图； 复查。");
++        for (let index = 0; index < "复查。".length; index++) await input.press("ArrowLeft");
++        await page.keyboard.insertText("@审核");
++        await menu.getByText("审核员", { exact: true }).click();
++        await expect(input).toContainText("看图； 审核员 复查。");
++        await expect(refs).toHaveText(["代码调查员", "审核员"]);
++        await openAttachmentMenu(page);
++        await page.getByTestId("message-input-attachment-menu-item-image").click();
++        await expect(images).toHaveCount(2);
++        await expect(previews).toHaveCount(2);
++        await input.focus();
++        await input.press("Control+End");
++        await page.keyboard.insertText(" 普通审核员 @README");
++        await menu.getByText("README.md", { exact: true }).click();
++        await page.keyboard.insertText(" 最后 @代码");
++        await menu.getByText("代码调查员", { exact: true }).click();
++        await expect(refs).toHaveText(["代码调查员", "审核员", "代码调查员"]);
++        await input.press("Backspace");
++        await input.press("Backspace");
++        await expect(refs).toHaveText(["代码调查员", "审核员"]);
++        // Undo must still restore the removed occurrence after a hidden conversation resumes.
++        await createAgentTabFromMenu(page);
++        await expect(originalTab).toHaveAttribute("aria-selected", "false");
++        await expectComposerVisible(page);
++        await expect(refs).toHaveCount(0);
++        await expect(previews).toHaveCount(0);
++        await input.fill("另一会话，审核员");
++        await selectWorkspaceTab(originalTab);
++        await expect(refs).toHaveText(["代码调查员", "审核员"]);
++        await expect(images).toHaveCount(2);
++        await expect(previews).toHaveCount(2);
++        await input.press("Control+z");
++        await expect(refs).toHaveText(["代码调查员", "审核员", "代码调查员"]);
++        await input.press("Control+Shift+Z");
++        await expect(refs).toHaveText(["代码调查员", "审核员"]);
++        await input.press("Control+Home");
++        await page.keyboard.insertText("先请，");
++        await input.press("Control+End");
++        await page.keyboard.insertText("完成");
++        await input.press("Shift+ArrowLeft");
++        await input.press("Shift+ArrowLeft");
++        await page.keyboard.insertText("汇总。");
++        await expect(refs).toHaveText(["代码调查员", "审核员"]);
++        await expect(input.locator("[data-inline-skill]")).toHaveText("tdd");
++        await expect(input).toContainText('复查。 普通审核员 "README.md" 最后 汇总。');
++        await expect(images.nth(0)).toContainText("before.png");
++        await expect(images.nth(1)).toContainText("after.png");
++        await expect(refs.nth(0)).toHaveCSS("color", "rgb(57, 100, 158)");
++        await expect(refs.nth(1)).toHaveCSS("color", "rgb(156, 66, 67)");
++        await expect(refs.nth(0).locator("svg")).toHaveCount(1);
++        await expect(refs.nth(1).locator("svg")).toHaveCount(1);
++        const draftOrder = await readInlineReferenceOrder(input, false);
++        expect(draftOrder).toEqual([
++          "mixed-investigator",
++          "skill",
++          "image",
++          "mixed-reviewer",
++          "image",
++        ]);
++        await page.screenshot({ path: test.info().outputPath("mixed-agent-draft.png") });
++        await input.press("Enter");
++        const message = page.getByTestId("user-message");
++        const sent = message.getByTestId("sent-inline-agent");
++        const expectSent = async () => {
++          await expect(sent).toHaveText(["代码调查员", "审核员"]);
++          await expect(sent.nth(0)).toHaveAttribute("data-profile-id", "mixed-investigator");
++          await expect(sent.nth(1)).toHaveAttribute("data-profile-id", "mixed-reviewer");
++          await expect(sent.nth(0)).toHaveCSS("color", "rgb(57, 100, 158)");
++          await expect(sent.nth(1)).toHaveCSS("color", "rgb(156, 66, 67)");
++          await expect(sent.locator("svg")).toHaveCount(2);
++          await expect(message.getByTestId("sent-inline-skill")).toHaveText("tdd");
++          await expect(message.getByTestId("sent-inline-image")).toHaveCount(2);
++          await expect(message.getByTestId("sent-inline-image").nth(0)).toContainText("before.png");
++          await expect(message.getByTestId("sent-inline-image").nth(1)).toContainText("after.png");
++          await expect(message).toContainText('复查。 普通审核员 "README.md" 最后 汇总。');
++          const order = await readInlineReferenceOrder(message, true);
++          expect(order).toEqual(draftOrder);
++        };
++        await expectSent();
++        await message.scrollIntoViewIfNeeded();
++        await page.screenshot({ path: test.info().outputPath("mixed-agent-sent.png") });
++        await page.reload();
++        await expectSent();
++        await message.scrollIntoViewIfNeeded();
++        await page.screenshot({ path: test.info().outputPath("mixed-agent-restored.png") });
++        await expectHostAgentProfiles(configured);
++      } catch (error) {
++        await page.screenshot({ path: test.info().outputPath("mixed-agent-failure.png") });
++        throw error;
++      } finally {
++        await agent.cleanup();
++      }
++    } finally {
++      await client.removePlugin("composer-enhancement");
++      await client.patchDaemonConfig({ pluginsEnabled: previous.config.pluginsEnabled });
++      await client.close();
++      await profiles.restore();
++    }
++  });
++
+   test("keeps file completion with empty and unmatched Agent profiles", async ({ page }) => {
+     const plugin = path.resolve(__dirname, "../../../../composer-enhancement-plugin");
+     await installLocalDesktopHost(page, plugin, "darwin");
+diff --git a/packages/app/src/composer/actions.test.ts b/packages/app/src/composer/actions.test.ts
+index cb7ff2b..29ee272 100644
+--- a/packages/app/src/composer/actions.test.ts
++++ b/packages/app/src/composer/actions.test.ts
+@@ -419,6 +419,110 @@ describe("pickAndPersistImages", () => {
+ });
+ 
+ describe("dispatchComposerAgentMessage", () => {
++  it("submits mixed repeated and same-name Agent references exactly like plain task text", async () => {
++    const text =
++      '代码调查员 调查 /tdd，审核员 复查，审核员 再查，代码调查员 汇总 "README.md"。普通审核员';
++    const references = [
++      {
++        profileId: "investigator",
++        name: "代码调查员",
++        provider: "codex",
++        icon: "search",
++        color: "blue",
++        start: 0,
++        end: 5,
++      },
++      {
++        profileId: "review-blue",
++        name: "审核员",
++        provider: "codex",
++        icon: "code",
++        color: "blue",
++        start: 14,
++        end: 17,
++      },
++      {
++        profileId: "review-red",
++        name: "审核员",
++        provider: "codex",
++        icon: "bug",
++        color: "red",
++        start: 21,
++        end: 24,
++      },
++      {
++        profileId: "investigator",
++        name: "代码调查员",
++        provider: "codex",
++        icon: "search",
++        color: "blue",
++        start: 28,
++        end: 33,
++      },
++    ];
++    const first = imageWithId("first");
++    const second = imageWithId("second");
++    const client = createFakeSendClient();
++    for (const agentReferences of [references, undefined]) {
++      const submission = createFakeStream();
++      await dispatchComposerAgentMessage({
++        client,
++        agentId: "agent",
++        text,
++        attachments: [
++          { kind: "image", metadata: first, inlineOffset: 13 },
++          { kind: "image", metadata: second, inlineOffset: 27 },
++          { kind: "github_pr", item: prItem },
++        ],
++        agentReferences,
++        activeTurnBehavior: "steer",
++        encodeImages: passthroughEncodeImages,
++        submission,
++      });
++      const message = submission.tail.get("agent")?.find((item) => item.kind === "user_message");
++      expect(message?.agentReferences).toEqual(agentReferences);
++      expect(message?.text).toBe(text);
++      expect(
++        message?.images?.map((image) => ({ id: image.id, inlineOffset: image.inlineOffset })),
++      ).toEqual([
++        { id: "first", inlineOffset: 13 },
++        { id: "second", inlineOffset: 27 },
++      ]);
++    }
++    const effective = client.calls.map(
++      ({ agentId, text: body, options: { messageId: _messageId, ...options } }) => ({
++        agentId,
++        text: body,
++        options,
++      }),
++    );
++    expect(effective[0]).toEqual(effective[1]);
++    expect(effective[0]).toEqual({
++      agentId: "agent",
++      text,
++      options: {
++        activeTurnBehavior: "steer",
++        images: [
++          { data: "first", mimeType: "image/png" },
++          { data: "second", mimeType: "image/png" },
++        ],
++        attachments: [
++          {
++            type: "forge_change_request",
++            forge: "github",
++            mimeType: "application/paseo-forge-change-request",
++            number: 202,
++            url: "https://github.com/acme/paseo/pull/202",
++            title: "Refactor composer attachments",
++            body: "PR body",
++            baseRefName: "main",
++            headRefName: "composer-attachments",
++          },
++        ],
++      },
++    });
++  });
++
+   it("keeps a selected Agent profile in local display without changing the submitted task", async () => {
+     const reference = {
+       profileId: "programmer-id",
+diff --git a/packages/app/src/composer/attachments/inline-image-positions.ts b/packages/app/src/composer/attachments/inline-image-positions.ts
+index b77a0e5..4d7a994 100644
+--- a/packages/app/src/composer/attachments/inline-image-positions.ts
++++ b/packages/app/src/composer/attachments/inline-image-positions.ts
+@@ -1,9 +1,11 @@
++import type { AgentReference } from "@/composer/references/agent-reference";
+ import type { ComposerAttachment } from "@/attachments/types";
+ 
+ export type MapImageOffset = (offset: number) => number;
+ 
+ export interface ComposerTextEdit {
+   previousText: string;
++  agentReferences?: readonly AgentReference[];
+   mapImageOffset: MapImageOffset;
+ }
+ 
+diff --git a/packages/app/src/composer/draft/input-draft.ts b/packages/app/src/composer/draft/input-draft.ts
+index b22e2bc..70a0f2c 100644
+--- a/packages/app/src/composer/draft/input-draft.ts
++++ b/packages/app/src/composer/draft/input-draft.ts
+@@ -181,6 +181,7 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
+       if (
+         isWeb &&
+         !hasAnchoredImages &&
++        edit?.agentReferences === undefined &&
+         !store.drafts[draftKey]?.input.agentReferences?.length &&
+         !pendingInlineImages.hasInsertion(draftKey)
+       ) {
+diff --git a/packages/app/src/composer/input/enhanced-editor.web.tsx b/packages/app/src/composer/input/enhanced-editor.web.tsx
+index df91328..da425b9 100644
+--- a/packages/app/src/composer/input/enhanced-editor.web.tsx
++++ b/packages/app/src/composer/input/enhanced-editor.web.tsx
+@@ -1,7 +1,7 @@
+ import { createPortal } from "react-dom";
+ import { AgentProfileGlyph, resolveAgentProfileColor } from "@/agent-profiles";
+ import { identityForeground } from "@/styles/identity-colors";
+-import { validAgentReferences } from "@/composer/references/agent-reference";
++import { validAgentReferences, type AgentReference } from "@/composer/references/agent-reference";
+ import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef } from "react";
+ import { StyleSheet, type DimensionValue } from "react-native";
+ import {
+@@ -13,10 +13,16 @@ import {
+   StateField,
+   type ChangeDesc,
+   type Extension,
+-  type Transaction,
++  Transaction,
+ } from "@codemirror/state";
+ import { Decoration, EditorView, WidgetType, keymap, placeholder } from "@codemirror/view";
+-import { defaultKeymap, history, historyField, historyKeymap } from "@codemirror/commands";
++import {
++  defaultKeymap,
++  history,
++  historyKeymap,
++  invertedEffects,
++  isolateHistory,
++} from "@codemirror/commands";
+ import type { EditingTextInputHandle } from "@/components/ui/text-input";
+ import { WORKSPACE_FILE_DRAG_MIME } from "@/attachments/workspace-file-drag";
+ import { findRecognizedSkillReferences } from "@/utils/agent-command-autocomplete";
+@@ -34,7 +40,6 @@ const setSkills = StateEffect.define<SkillCatalog>();
+ const refreshSkills = StateEffect.define<null>();
+ const ownerReplacement = Annotation.define<boolean>();
+ const undoHistory = new Compartment();
+-const editorStateFields = { history: historyField };
+ const SVG_NS = "http://www.w3.org/2000/svg";
+ 
+ class SkillIcon extends WidgetType {
+@@ -123,6 +128,48 @@ const agentDecorations = StateField.define({
+   ],
+ });
+ 
++// Identity follows editor transactions, including undo. Text matching alone cannot distinguish
++// deleting one occurrence from another, or replacing a name with identical ordinary text.
++function mapEditorAgentReferences(references: readonly AgentReference[], changes: ChangeDesc) {
++  return references.flatMap((reference) => {
++    let touched = false;
++    changes.iterChangedRanges((from, to) => {
++      if (from < reference.end && to > reference.start) touched = true;
++    });
++    return touched
++      ? []
++      : [
++          {
++            ...reference,
++            start: changes.mapPos(reference.start, 1),
++            end: changes.mapPos(reference.end, -1),
++          },
++        ];
++  });
++}
++const restoreAgentReferences = StateEffect.define<readonly AgentReference[]>({
++  map: mapEditorAgentReferences,
++});
++const editorAgentReferences = StateField.define<readonly AgentReference[]>({
++  create: () => [],
++  update(current, transaction) {
++    // Joined history events put the oldest snapshot last.
++    let restored: readonly AgentReference[] | undefined;
++    for (const effect of transaction.effects) {
++      if (effect.is(restoreAgentReferences)) restored = effect.value;
++    }
++    return validAgentReferences(
++      transaction.newDoc.toString(),
++      restored ?? mapEditorAgentReferences(current, transaction.changes),
++    );
++  },
++});
++const agentReferenceHistory = invertedEffects.of((transaction) =>
++  transaction.docChanged || transaction.effects.some((effect) => effect.is(restoreAgentReferences))
++    ? [restoreAgentReferences.of(transaction.startState.field(editorAgentReferences))]
++    : [],
++);
++
+ const composerTheme = EditorView.theme({
+   "&": { height: "100%", color: "inherit", backgroundColor: "transparent" },
+   "&.cm-focused": { outline: "none" },
+@@ -179,7 +226,7 @@ function replaceComposerText(
+   view.dispatch({
+     changes: { from: start, to: oldEnd, insert: text.slice(start, newEnd) },
+     selection: { anchor: selection.start, head: selection.end },
+-    annotations: ownerReplacement.of(true),
++    annotations: [ownerReplacement.of(true), isolateHistory.of("full")],
+   });
+ }
+ 
+@@ -195,7 +242,7 @@ export const EnhancedComposerEditor = forwardRef<
+   const settings = useRef(new Compartment());
+   const initialText = useRef(props.initialValue);
+   const retained = useRef<{
+-    snapshot: unknown;
++    state: EditorState;
+     text: string;
+     selection: ReturnType<typeof selectionOf>;
+   } | null>(null);
+@@ -210,7 +257,7 @@ export const EnhancedComposerEditor = forwardRef<
+       const text = view.state.doc.toString();
+       const changes = unpublishedChanges;
+       unpublishedChanges = undefined;
+-      if (text !== lastPublished) {
++      if (text !== lastPublished || changes) {
+         const previousText = lastPublished;
+         lastPublished = text;
+         latest.current.onChangeText(
+@@ -218,6 +265,7 @@ export const EnhancedComposerEditor = forwardRef<
+           changes
+             ? {
+                 previousText,
++                agentReferences: view.state.field(editorAgentReferences),
+                 mapImageOffset: (offset) => changes.mapPos(Math.min(offset, changes.length), -1),
+               }
+             : undefined,
+@@ -231,6 +279,8 @@ export const EnhancedComposerEditor = forwardRef<
+       EditorView.lineWrapping,
+       skillDecorations,
+       agentDecorations,
++      editorAgentReferences,
++      agentReferenceHistory,
+       inlineImageWidgets,
+       inlineImageWidgetTheme,
+       settings.current.of([]),
+@@ -291,7 +341,7 @@ export const EnhancedComposerEditor = forwardRef<
+       }),
+     ];
+     const state = retained.current
+-      ? EditorState.fromJSON(retained.current.snapshot, { extensions }, editorStateFields)
++      ? retained.current.state.update({ effects: StateEffect.reconfigure.of(extensions) }).state
+       : EditorState.create({
+           doc: initialText.current,
+           selection: { anchor: initialText.current.length },
+@@ -307,7 +357,8 @@ export const EnhancedComposerEditor = forwardRef<
+       active = false;
+       // Hidden chats disconnect layout effects but retain their React state and refs.
+       retained.current = {
+-        snapshot: view.state.toJSON(editorStateFields),
++        // History JSON omits effects; keep the editor state so reference undo survives hiding.
++        state: view.state,
+         text: view.state.doc.toString(),
+         selection: selectionOf(view),
+       };
+@@ -323,6 +374,12 @@ export const EnhancedComposerEditor = forwardRef<
+   useLayoutEffect(() => {
+     editor.current?.dispatch({ effects: setInlineImageWidgets.of(props.inlineImages) });
+   }, [props.inlineImages]);
++  useLayoutEffect(() => {
++    editor.current?.dispatch({
++      effects: restoreAgentReferences.of(props.agentReferences ?? []),
++      annotations: Transaction.addToHistory.of(false),
++    });
++  }, [props.agentReferences]);
+   const agentIcons = useMemo(
+     () =>
+       (props.agentReferences ?? []).map((reference) => {
+diff --git a/packages/app/src/stores/draft-store/index.ts b/packages/app/src/stores/draft-store/index.ts
+index f41e629..1c9f229 100644
+--- a/packages/app/src/stores/draft-store/index.ts
++++ b/packages/app/src/stores/draft-store/index.ts
+@@ -378,7 +378,13 @@ export const useDraftStore = create<DraftStore>()(
+             : undefined);
+         set((state) => {
+           const previous = state.drafts[draftKey];
+-          const next = editDraftRecordText(previous, text, Date.now(), mapOffset);
++          const next = editDraftRecordText(
++            previous,
++            text,
++            Date.now(),
++            mapOffset,
++            edit?.agentReferences,
++          );
+           return next === previous ? state : { drafts: { ...state.drafts, [draftKey]: next } };
+         });
+         if (mapOffset && pendingInlineImages.hasInsertion(draftKey)) {
+diff --git a/packages/app/src/stores/draft-store/state.ts b/packages/app/src/stores/draft-store/state.ts
+index a082def..85d24ec 100644
+--- a/packages/app/src/stores/draft-store/state.ts
++++ b/packages/app/src/stores/draft-store/state.ts
+@@ -1,6 +1,7 @@
+ import {
+   AgentReferenceSchema,
+   mapAgentReferences,
++  validAgentReferences,
+   type AgentReference,
+ } from "@/composer/references/agent-reference";
+ import {
+@@ -48,8 +49,10 @@ export function editDraftRecordText(
+   text: string,
+   now: number,
+   mapOffset?: MapImageOffset,
++  agentReferences?: readonly AgentReference[],
+ ): DraftRecord {
+-  if (record?.lifecycle === "active" && record.input.text === text) return record;
++  if (record?.lifecycle === "active" && record.input.text === text && agentReferences === undefined)
++    return record;
+   let map = mapOffset;
+   const attachments =
+     record?.lifecycle === "active"
+@@ -57,19 +60,17 @@ export function editDraftRecordText(
+           (map ??= mapImageOffsetsForTextChange(record.input.text, text))(offset),
+         )
+       : [];
++  let references: AgentReference[] | undefined;
++  if (agentReferences !== undefined) {
++    references = validAgentReferences(text, agentReferences);
++  } else if (record?.lifecycle === "active" && record.input.agentReferences) {
++    references = mapAgentReferences(record.input.text, text, record.input.agentReferences);
++  }
+   return {
+     input: {
+       text,
+       attachments,
+-      ...(record?.lifecycle === "active" && record.input.agentReferences
+-        ? {
+-            agentReferences: mapAgentReferences(
+-              record.input.text,
+-              text,
+-              record.input.agentReferences,
+-            ),
+-          }
+-        : {}),
++      ...(references ? { agentReferences: references } : {}),
+     },
+     lifecycle: text.length > 0 || attachments.length > 0 ? "active" : "abandoned",
+     updatedAt: now,

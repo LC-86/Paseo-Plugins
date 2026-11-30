@@ -28,4 +28,16 @@
 
 验收细节和反馈入口见 [规格 #1](https://github.com/LC-86/Paseo-Plugins/issues/1)。
 
+## 日常版
+
+试用版验收通过后，用同一版本的源码构建日常版。
+
+```bash
+./scripts/build-macos.sh daily /absolute/path/to/new-daily-checkout
+```
+
+日常包沿用 Paseo 的应用标识、桌面数据目录和 daemon。它使用本地签名，客户端更新通过本仓库的构建流程安装。升级时，先更新 `scripts/prepare-host.sh` 中固定的上游版本和提交，构建并验收试用版，再构建日常包。
+
+替换同版本的日常包前，可在 macOS 隔离环境运行 `scripts/smoke-macos-daily.mjs`。它用原版和日常包验证同一 daemon、工作区、已安装插件和未发送草稿能否跨替换保留。
+
 插件和构建脚本采用 [MIT 许可证](LICENSE)。Paseo 源码补丁沿用 [Paseo 许可证](LICENSE-PASEO)。

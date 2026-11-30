@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+profile=trial
+if [[ ${1-} == --daily ]]; then
+  profile=daily
+  shift
+fi
+
 if [[ $# != 1 || $1 != /* || -e $1 || -L $1 ]]; then
-  echo 'Usage: scripts/prepare-host.sh <new absolute checkout path>' >&2
+  echo 'Usage: scripts/prepare-host.sh [--daily] <new absolute checkout path>' >&2
   exit 2
 fi
 
@@ -18,8 +24,18 @@ if [[ $(git -C "$checkout" rev-parse HEAD) != "$revision" ]]; then
 fi
 
 for patch in "$repo"/patches/*.patch; do
-  git -C "$checkout" apply --index "$patch"
+  if [[ $profile == daily ]]; then
+    if [[ ${patch##*/} == 00-macos-trial.patch ]]; then
+      continue
+    fi
+    git -C "$checkout" apply --index --exclude='packages/desktop/*' "$patch"
+  else
+    git -C "$checkout" apply --index "$patch"
+  fi
 done
+if [[ $profile == daily ]]; then
+  git -C "$checkout" apply --index "$repo/profiles/macos-daily.patch"
+fi
 
 plugin="$repo/plugins/composer-enhancement"
 test -f "$plugin/paseo-plugin.json"

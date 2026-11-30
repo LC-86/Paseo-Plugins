@@ -1,0 +1,72 @@
+[ai-test 20261201-004105-521bb2] git_sha=d5992422eec3a14560e57756080ca22996c54aac
+[ai-test 20261201-004105-521bb2] route: web → docker (调用方指定 --type web) agent=unknown
+[ai-test 20261201-004105-521bb2] docker image=mcr.microsoft.com/playwright:v1.64.0-noble cmd=echo IyEvdXNyL2Jpbi9lbnYgYmFzaAojIOWcqCBhaS10ZXN0IERvY2tlciDlrrnlmajlhoXmjInjgIzkvp3otZblronoo4Ug4oaSIOa1j+iniOWZqOmihOajgCDihpIg55So5L6L5omn6KGM44CN6aG65bqP6L+Q6KGM44CCCiMg55SxIHNjcmlwdHMvd2ViLXJlZ3J
+[web-regression] stage=install start (npm ci 及依赖构建)
+
+added 4 packages in 3s
+[web-regression] stage=install ok
+[web-regression] stage=preflight start (安装并启动锁定 Playwright 配套 Chromium)
+[web-regression] playwright version: Version 1.58.2
+Removing unused browser at /ms-playwright/chromium-1248
+Removing unused browser at /ms-playwright/chromium_headless_shell-1248
+Removing unused browser at /ms-playwright/ffmpeg-1013
+Removing unused browser at /ms-playwright/firefox-1555
+Removing unused browser at /ms-playwright/webkit-2370
+Downloading Chrome for Testing 145.0.7632.6 (playwright chromium v1208) from https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1208/chromium-linux-arm64.zip
+|                                                                                |   0% of 179.6 MiB
+|■■■■■■■■                                                                        |  10% of 179.6 MiB
+|■■■■■■■■■■■■■■■■                                                                |  20% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■                                                        |  30% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                                |  40% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                        |  50% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                |  60% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                        |  70% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                |  80% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■        |  90% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■| 100% of 179.6 MiB
+Chrome for Testing 145.0.7632.6 (playwright chromium v1208) downloaded to /ms-playwright/chromium-1208
+Downloading FFmpeg (playwright ffmpeg v1011) from https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1011/ffmpeg-linux-arm64.zip
+|                                                                                |   0% of 1.6 MiB
+|■■■■■■■■                                                                        |  10% of 1.6 MiB
+|■■■■■■■■■■■■■■■■                                                                |  20% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■                                                        |  30% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                                |  40% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                        |  50% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                |  60% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                        |  70% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                |  80% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■        |  90% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■| 100% of 1.6 MiB
+FFmpeg (playwright ffmpeg v1011) downloaded to /ms-playwright/ffmpeg-1011
+Downloading Chrome Headless Shell 145.0.7632.6 (playwright chromium-headless-shell v1208) from https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1208/chromium-headless-shell-linux-arm64.zip
+|                                                                                |   0% of 106.4 MiB
+|■■■■■■■■                                                                        |  10% of 106.4 MiB
+|■■■■■■■■■■■■■■■■                                                                |  20% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■                                                        |  30% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                                |  40% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                        |  50% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                |  60% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                        |  70% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                |  80% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■        |  90% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■| 100% of 106.4 MiB
+Chrome Headless Shell 145.0.7632.6 (playwright chromium-headless-shell v1208) downloaded to /ms-playwright/chromium_headless_shell-1208
+chromium 145.0.7632.0 launched, title=preflight
+[web-regression] stage=preflight ok
+[web-regression] stage=suite start (用例执行, 1 worker, 0 retries)
+
+> test:e2e
+> playwright test --workers=1 --retries=0
+
+
+Running 2 tests using 1 worker
+
+  ✓  1 e2e/business-fail.spec.ts:3:5 › business assertion (42ms)
+  ✓  2 e2e/pass.spec.ts:2:5 › loads a page (37ms)
+
+  2 passed (729ms)
+[web-regression] stage=suite ok
+[web-regression] 完整套件通过
+[ai-test 20261201-004105-521bb2] RESULT=PASS exit=0
+AI_TEST_RESULT=PASS
+AI_TEST_RUN_DIR=/Users/cuilei/.local/state/ai-test/runs/20261201-004105-521bb2

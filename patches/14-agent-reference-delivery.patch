@@ -1,0 +1,1056 @@
+diff --git a/packages/app/e2e/browser/agent-message-submission.spec.ts b/packages/app/e2e/browser/agent-message-submission.spec.ts
+index 5b42e8d..b824660 100644
+--- a/packages/app/e2e/browser/agent-message-submission.spec.ts
++++ b/packages/app/e2e/browser/agent-message-submission.spec.ts
+@@ -1,3 +1,4 @@
++import { seedAgentProfiles } from "../support/helpers/agent-profiles";
+ import path from "node:path";
+ import type { Locator, Page } from "@playwright/test";
+ import { expect, test as baseTest } from "../support/fixtures";
+@@ -1473,6 +1474,360 @@ test.describe("Agent message submission", () => {
+     }
+   });
+ 
++  test("toggles Agent display without controlling an active task", async ({ page }) => {
++    const pluginPath = path.resolve(__dirname, "../../../../composer-enhancement-plugin");
++    await installLocalDesktopHost(page, pluginPath, "darwin");
++    const profiles = await seedAgentProfiles([
++      { id: "running-reviewer", name: "审核员", provider: "codex", icon: "code", color: "red" },
++    ]);
++    const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
++    const previous = await client.getDaemonConfig();
++    const gate = await installDaemonWebSocketGate(page);
++    try {
++      await client.patchDaemonConfig({ pluginsEnabled: true });
++      await client.installDirectoryPlugin(pluginPath);
++      const agent = await startRunningMockAgent(page, {
++        prefix: "agent-display-running-",
++        model: "one-minute-stream",
++        prompt: "Keep this task running.",
++      });
++      try {
++        const input = composerLocator(page);
++        const running = page
++          .getByTestId(`workspace-tab-agent_${agent.agentId}`)
++          .filter({ visible: true })
++          .getByRole("progressbar", { name: "Agent running" });
++        await input.fill("@审核");
++        await page
++          .getByTestId("composer-autocomplete-popover")
++          .getByText("审核员", { exact: true })
++          .click();
++        await page.keyboard.insertText("检查。");
++        await expect(input.locator("[data-inline-agent]")).toHaveText("审核员");
++        await expect(running).toBeVisible();
++        const operations = [
++          "send_agent_message_request",
++          "create_agent_request",
++          "cancel_agent_request",
++          "archive_agent_request",
++          "resume_agent_request",
++        ];
++        const before = operations.map((operation) => gate.getClientRequestCount(operation));
++        const route = page.url();
++        await openSettings(page);
++        await openSettingsHost(page, getServerId());
++        await openHostSection(page, getServerId(), "plugins");
++        await openPluginPage(page, "Composer Enhancement", "composer-enhancement");
++        const settingsRoute = page.url();
++        const toggle = page.getByTestId("composer-enhancement-inline-agents").getByRole("switch");
++        await toggle.click();
++        await expect(toggle).not.toBeChecked();
++        await page.goto(route);
++        await expect(input).toHaveText("审核员 检查。");
++        await expect(input.locator("[data-inline-agent]")).toHaveCount(0);
++        await expect(running).toBeVisible();
++        await page.goto(settingsRoute);
++        await toggle.click();
++        await expect(toggle).toBeChecked();
++        await page.goto(route);
++        await expect(input.locator("[data-inline-agent]")).toHaveText("审核员");
++        await expect(running).toBeVisible();
++        expect(operations.map((operation) => gate.getClientRequestCount(operation))).toEqual(
++          before,
++        );
++      } finally {
++        await agent.cleanup();
++      }
++    } finally {
++      gate.restore();
++      await client.removePlugin("composer-enhancement");
++      await client.patchDaemonConfig({ pluginsEnabled: previous.config.pluginsEnabled });
++      await client.close();
++      await profiles.restore();
++    }
++  });
++
++  test("retries a mixed Agent composer draft after queue editing and display disable", async ({
++    page,
++  }, testInfo) => {
++    test.setTimeout(120_000);
++    const pluginPath = path.resolve(__dirname, "../../../../composer-enhancement-plugin");
++    const pluginId = "composer-enhancement";
++    await installLocalDesktopHost(page, pluginPath, "darwin");
++    await configureComposerQueueSend(page);
++    const gate = await gateNextAgentMessage(page, [
++      { name: "review", description: "Review", argumentHint: "", kind: "skill" },
++      { name: "summarize", description: "Summarize", argumentHint: "", kind: "skill" },
++    ]);
++    const profiles = await seedAgentProfiles([
++      {
++        id: "queue-investigator",
++        name: "调查员",
++        provider: "codex",
++        icon: "search",
++        color: "blue",
++      },
++      { id: "queue-reviewer", name: "审核员", provider: "codex", icon: "code", color: "red" },
++    ]);
++    const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
++    const previous = await client.getDaemonConfig();
++    const finishSwitchedImage = Promise.withResolvers<void>();
++    const finishImage = Promise.withResolvers<void>();
++    try {
++      await client.patchDaemonConfig({ pluginsEnabled: true });
++      await client.installDirectoryPlugin(pluginPath);
++      const agent = await startRunningMockAgent(page, {
++        prefix: "combined-composer-draft-",
++        model: "one-minute-stream",
++        prompt: "Stay running until the draft is queued.",
++      });
++      try {
++        let imageWriteBarrier: Promise<void> | undefined;
++        await page.exposeFunction("waitForTrialImageWrite", () => imageWriteBarrier);
++        const encodedImage = IMAGE.buffer.toString("base64");
++        await page.evaluate((fixture) => {
++          const desktop = window.paseoDesktop;
++          const invoke = desktop?.invoke;
++          if (!desktop || !invoke) throw new Error("Desktop test bridge is unavailable");
++          const waitForWrite = Reflect.get(window, "waitForTrialImageWrite");
++          const images = new Map<string, string>();
++          desktop.dialog = { open: async () => "/fixture/message-submission.png" };
++          desktop.invoke = async (command, args = {}) => {
++            if (command === "copy_attachment_file" || command === "write_attachment_base64") {
++              await waitForWrite();
++              const base64 = command === "copy_attachment_file" ? fixture : String(args.base64);
++              const storedPath = `/fixture/attachments/${String(args.attachmentId)}`;
++              images.set(storedPath, base64);
++              return { path: storedPath, byteSize: atob(base64).length };
++            }
++            if (command === "read_file_base64") return images.get(String(args.path)) ?? "";
++            if (command === "delete_attachment_file") return images.delete(String(args.path));
++            if (command === "garbage_collect_attachment_files") return 0;
++            return invoke(command, args);
++          };
++        }, encodedImage);
++
++        const input = composerLocator(page);
++        const skills = input.locator("[data-inline-skill]");
++        const refs = input.getByTestId("composer-inline-image");
++        const previews = page
++          .getByTestId("composer-image-attachment-pill")
++          .filter({ visible: true });
++        const pending = page
++          .getByTestId("composer-pending-image-attachment")
++          .filter({ visible: true });
++        const originalTab = page
++          .getByTestId(`workspace-tab-agent_${agent.agentId}`)
++          .filter({ visible: true });
++        const menu = page.getByTestId("composer-autocomplete-popover");
++        await expect(input).toHaveAttribute("contenteditable", "true");
++        await input.focus();
++        const ime = await page.context().newCDPSession(page);
++        try {
++          await ime.send("Input.imeSetComposition", {
++            text: "nihao",
++            selectionStart: 5,
++            selectionEnd: 5,
++          });
++          await expect(input).toContainText("nihao");
++          await ime.send("Input.insertText", { text: "你好" });
++          await expect(input).toHaveText("你好");
++          const undo = process.platform === "darwin" ? "Meta+z" : "Control+z";
++          await input.press(undo);
++          await expect(input).not.toContainText("你好");
++        } finally {
++          await ime.detach();
++        }
++        await input.fill("  @调查");
++        await menu.getByText("调查员", { exact: true }).click();
++        await page.keyboard.insertText("@审核");
++        await menu.getByText("审核员", { exact: true }).click();
++        await page.keyboard.insertText("， /rev");
++        await menu.getByText("/review", { exact: true }).click();
++        await page.keyboard.insertText("first ");
++        await page.keyboard.type("$sum");
++        await menu.getByText("$summarize", { exact: true }).click();
++        await page.keyboard.insertText("second");
++        await expect(skills).toHaveText(["review", "summarize"]);
++        await expect(input.locator("[data-inline-agent]")).toHaveText(["调查员", "审核员"]);
++
++        await openAttachmentMenu(page);
++        await page.getByTestId("message-input-attachment-menu-item-image").click();
++        await expect(previews).toHaveCount(1);
++        const inputRect = await input.boundingBox();
++        if (!inputRect) throw new Error("Composer input is unavailable");
++        await dropFileOnComposer(page, IMAGE, {
++          target: input,
++          clientX: inputRect.x + 1,
++          clientY: inputRect.y + inputRect.height / 2,
++        });
++        await expect(previews).toHaveCount(2);
++        await expect(refs).toHaveCount(2);
++
++        imageWriteBarrier = finishSwitchedImage.promise;
++        await input.focus();
++        expect(await pasteComposerTestImage(page)).toBe(true);
++        await expect(pending).toHaveCount(1);
++        await createAgentTabFromMenu(page);
++        await expect(originalTab).toHaveAttribute("aria-selected", "false");
++        await expectComposerVisible(page);
++        await expect(input).not.toContainText("review");
++        finishSwitchedImage.resolve();
++        await expect(previews).toHaveCount(0);
++        await expect(pending).toHaveCount(0);
++        await selectWorkspaceTab(originalTab);
++        await expect(input).toContainText("review first");
++        await expect(skills).toHaveText(["review", "summarize"]);
++        await expect(input.locator("[data-inline-agent]")).toHaveText(["调查员", "审核员"]);
++        await expect(previews).toHaveCount(3);
++        await refs
++          .filter({ hasText: "pasted.png" })
++          .getByRole("button", { name: /Remove image attachment/ })
++          .click();
++        await expect(previews).toHaveCount(2);
++
++        imageWriteBarrier = finishImage.promise;
++        await input.focus();
++        expect(await pasteComposerTestImage(page)).toBe(true);
++        await expect(pending).toHaveCount(1);
++        await page
++          .getByTestId("composer-attachment-tray")
++          .getByRole("button", { name: "Remove image attachment: pasted.png", exact: true })
++          .click();
++        await expect(pending).toHaveCount(0);
++        await queueComposerWithButton(page);
++        finishImage.resolve();
++        await expectQueuedMessageButton(page);
++        expect(gate.requestCount()).toBe(0);
++
++        await page.getByRole("button", { name: "Edit queued message", exact: true }).click();
++        await expect(skills).toHaveText(["review", "summarize"]);
++        await expect(input.locator("[data-inline-agent]")).toHaveText(["调查员", "审核员"]);
++        await expect(refs).toHaveCount(2);
++        await expect(previews).toHaveCount(2);
++        await input.press("End");
++        await input.press("Shift+ArrowLeft");
++        await page.keyboard.insertText("d again");
++        await agent.client.cancelAgent(agent.agentId);
++        await expectAgentIdle(page);
++        await input.press("Enter");
++        await expect.poll(gate.requestCount).toBe(1);
++        const first = await gate.waitForRequest();
++        const text = "调查员 审核员 ， /review first /summarize second again";
++        const wireContent = {
++          text,
++          images: [
++            { data: encodedImage, mimeType: IMAGE.mimeType },
++            { data: encodedImage, mimeType: IMAGE.mimeType },
++          ],
++          attachments: [],
++        };
++        expect(first).toMatchObject(wireContent);
++        gate.reject("Retry this composer draft");
++        await expect(
++          page.getByRole("alert").filter({ hasText: "Retry this composer draft" }),
++        ).toBeVisible();
++        await expect(skills).toHaveText(["review", "summarize"]);
++        await expect(input.locator("[data-inline-agent]")).toHaveText(["调查员", "审核员"]);
++        await expect(refs).toHaveCount(2);
++        await expect(previews).toHaveCount(2);
++
++        const returnToComposer = async () => {
++          await page.getByRole("button", { name: "Back", exact: true }).first().click();
++          await expectComposerVisible(page);
++        };
++        const openDisplaySettings = async () => {
++          await openSettings(page);
++          await openSettingsHost(page, getServerId());
++          await openHostSection(page, getServerId(), "plugins");
++          await openPluginPage(page, "Composer Enhancement", pluginId);
++        };
++        await openDisplaySettings();
++        const agentSwitch = page
++          .getByTestId("composer-enhancement-inline-agents")
++          .getByRole("switch");
++        await agentSwitch.click();
++        await expect(agentSwitch).not.toBeChecked();
++        await returnToComposer();
++        await expect(input.locator("[data-inline-agent]")).toHaveCount(0);
++        await expect(skills).toHaveText(["review", "summarize"]);
++        await expect(refs).toHaveCount(2);
++        await input.press("Enter");
++        expect(await gate.waitForRequest(2)).toMatchObject(wireContent);
++        gate.reject("Disabled draft rejected", 1);
++        await expect(
++          page.getByRole("alert").filter({ hasText: "Disabled draft rejected" }),
++        ).toBeVisible();
++        await expect(input.locator("[data-inline-agent]")).toHaveCount(0);
++        await expect(input).toContainText("调查员 审核员 ，");
++        await expect(skills).toHaveText(["review", "summarize"]);
++        await expect(refs).toHaveCount(2);
++        await expect(previews).toHaveCount(2);
++        expect(gate.requestCount()).toBe(2);
++        await openDisplaySettings();
++        await agentSwitch.click();
++        await expect(agentSwitch).toBeChecked();
++        await returnToComposer();
++        await expect(input.locator("[data-inline-agent]")).toHaveText(["调查员", "审核员"]);
++        await openDisplaySettings();
++        const skillSwitch = page
++          .getByTestId("composer-enhancement-inline-skills")
++          .getByRole("switch");
++        const imageSwitch = page
++          .getByTestId("composer-enhancement-inline-images")
++          .getByRole("switch");
++        await skillSwitch.click();
++        await expect(skillSwitch).not.toBeChecked();
++        await returnToComposer();
++        await expect(input).toContainText("/review");
++        await expect(refs).toHaveCount(2);
++        await openDisplaySettings();
++        await skillSwitch.click();
++        await expect(skillSwitch).toBeChecked();
++        await imageSwitch.click();
++        await expect(imageSwitch).not.toBeChecked();
++        await returnToComposer();
++        await expect(skills).toHaveText(["review", "summarize"]);
++        await expect(input.locator("[data-inline-agent]")).toHaveText(["调查员", "审核员"]);
++        await expect(refs).toHaveCount(0);
++        await expect(previews).toHaveCount(2);
++
++        await client.disablePlugin(pluginId);
++        await expect(input).toHaveJSProperty("tagName", "TEXTAREA");
++        await expect(input).toHaveValue(text);
++        await expect(previews).toHaveCount(2);
++        await input.press("Enter");
++        await expect.poll(gate.requestCount).toBe(3);
++        const third = await gate.waitForRequest(3);
++        expect(third).toMatchObject(wireContent);
++        gate.accept(2);
++        await expect(page.getByTestId("user-message").filter({ hasText: text })).toHaveCount(1);
++        await expect(previews).toHaveCount(0);
++      } catch (error) {
++        const screenshot = testInfo.outputPath("mixed-agent-recovery-failure.png");
++        await page.screenshot({ path: screenshot });
++        await testInfo.attach("mixed Agent draft before cleanup", {
++          path: screenshot,
++          contentType: "image/png",
++        });
++        await testInfo.attach("combined draft accessibility state", {
++          body: await page.locator("body").ariaSnapshot(),
++          contentType: "text/plain",
++        });
++        throw error;
++      } finally {
++        finishSwitchedImage.resolve();
++        finishImage.resolve();
++        await agent.cleanup();
++      }
++    } finally {
++      await client.removePlugin(pluginId);
++      await client.patchDaemonConfig({ pluginsEnabled: previous.config.pluginsEnabled });
++      await client.close();
++      await profiles.restore();
++    }
++  });
++
+   test("restores an ambiguous Steer failure without retrying or interrupting", async ({
+     page,
+   }, testInfo) => {
+diff --git a/packages/app/e2e/browser/composer-autocomplete.spec.ts b/packages/app/e2e/browser/composer-autocomplete.spec.ts
+index 92b3f42..1be78f9 100644
+--- a/packages/app/e2e/browser/composer-autocomplete.spec.ts
++++ b/packages/app/e2e/browser/composer-autocomplete.spec.ts
+@@ -42,7 +42,9 @@ import {
+   selectBranchInPicker,
+   selectWorkspaceIsolation,
+ } from "../support/helpers/new-workspace";
+-import { gotoAppShell } from "../support/helpers/app";
++import { gotoAppShell, openSettings } from "../support/helpers/app";
++import { openSettingsHost, openHostSection } from "../support/helpers/settings";
++import { openPluginPage } from "../support/helpers/plugin-gallery";
+ import { seedWorkspace } from "../support/helpers/seed-client";
+ import { installLocalDesktopHost } from "../support/helpers/local-desktop-host";
+ import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
+@@ -825,6 +827,78 @@ test.describe("Composer autocomplete", () => {
+     }
+   });
+ 
++  test("persists the independent Agent display switch without changing skills or images", async ({
++    page,
++  }) => {
++    const plugin = path.resolve(__dirname, "../../../../composer-enhancement-plugin");
++    await installLocalDesktopHost(page, plugin, "darwin");
++    const profiles = await seedAgentProfiles([
++      { id: "switch-programmer", name: "程序员", provider: "codex", icon: "code", color: "blue" },
++    ]);
++    const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
++    const previous = await client.getDaemonConfig();
++    try {
++      await client.patchDaemonConfig({ pluginsEnabled: true });
++      await client.installDirectoryPlugin(plugin);
++      const agent = await openReadyMockAgent(page);
++      try {
++        const input = composerLocator(page);
++        const menu = page.getByTestId("composer-autocomplete-popover");
++        await input.fill("@程序");
++        await expect(menu.getByText("程序员", { exact: true })).toBeVisible();
++        await input.press("Tab");
++        await expect(input.locator("[data-inline-agent]")).toHaveText("程序员");
++        await page.keyboard.insertText("检查。");
++        await input.press("Enter");
++        await expect(page.getByTestId("sent-inline-agent")).toHaveText("程序员");
++        await expect(page.getByTestId("user-message")).toHaveAttribute("aria-busy", "false");
++        await input.fill("@程序");
++        await expect(menu.getByText("程序员", { exact: true })).toBeVisible();
++        await input.press("Tab");
++        await page.keyboard.insertText("继续。");
++        const route = page.url();
++        await openSettings(page);
++        await openSettingsHost(page, getServerId());
++        await openHostSection(page, getServerId(), "plugins");
++        await openPluginPage(page, "Composer Enhancement", "composer-enhancement");
++        const toggle = page.getByTestId("composer-enhancement-inline-agents").getByRole("switch");
++        await expect(toggle).toBeChecked();
++        await toggle.click();
++        await expect(toggle).not.toBeChecked();
++        await expect(
++          page.getByTestId("composer-enhancement-inline-skills").getByRole("switch"),
++        ).toBeChecked();
++        await expect(
++          page.getByTestId("composer-enhancement-inline-images").getByRole("switch"),
++        ).toBeChecked();
++        await page.reload();
++        await expect(toggle).not.toBeChecked();
++        await page.goto(route);
++        await expect(input).toHaveText("程序员 继续。");
++        await expect(input.locator("[data-inline-agent]")).toHaveCount(0);
++        await expect(page.getByTestId("sent-inline-agent")).toHaveCount(0);
++        await expect(page.getByTestId("user-message")).toHaveCount(1);
++        await expect(page.getByTestId("user-message")).toContainText("程序员 检查。");
++        await input.press("Enter");
++        await expect(page.getByTestId("user-message")).toHaveCount(2);
++        await input.fill("@程序");
++        await expect(menu.getByText("程序员", { exact: true })).toHaveCount(0);
++        await input.fill("@README");
++        await expect(menu).toContainText("README.md");
++      } catch (error) {
++        await page.screenshot({ path: test.info().outputPath("agent-display-switch-failure.png") });
++        throw error;
++      } finally {
++        await agent.cleanup();
++      }
++    } finally {
++      await client.removePlugin("composer-enhancement");
++      await client.patchDaemonConfig({ pluginsEnabled: previous.config.pluginsEnabled });
++      await client.close();
++      await profiles.restore();
++    }
++  });
++
+   test("edits independent repeated and same-name Agent references with undo and redo", async ({
+     page,
+   }) => {
+diff --git a/packages/app/src/composer/actions.test.ts b/packages/app/src/composer/actions.test.ts
+index 29ee272..08893c2 100644
+--- a/packages/app/src/composer/actions.test.ts
++++ b/packages/app/src/composer/actions.test.ts
+@@ -910,6 +910,29 @@ describe("dispatchComposerAgentMessage", () => {
+ });
+ 
+ describe("queueComposerMessage", () => {
++  it("keeps mixed Agent identities and images when retrieving a queued draft", () => {
++    const queue = createFakeQueue();
++    const agentReferences = [
++      { profileId: "investigator", name: "调查员", provider: "codex", start: 0, end: 3 },
++      { profileId: "reviewer", name: "审核员", provider: "codex", start: 9, end: 12 },
++    ];
++    const attachments: ComposerAttachment[] = [
++      { kind: "image", metadata: imageWithId("before"), inlineOffset: 8 },
++      { kind: "image", metadata: imageWithId("after"), inlineOffset: 13 },
++    ];
++    const { queued } = queueComposerMessage({
++      agentId: "agent",
++      text: "调查员 /tdd，审核员。",
++      attachments,
++      agentReferences,
++      queue,
++    });
++    expect(queued).toMatchObject({ agentReferences });
++    const restored = editQueuedComposerMessage({ agentId: "agent", messageId: queued!.id, queue });
++    expect(restored).toEqual({ text: "调查员 /tdd，审核员。", attachments, agentReferences });
++    expect(queue.state.get("agent")).toEqual([]);
++  });
++
+   it("queues a trimmed message under the agent id and returns the new entry", () => {
+     const queue = createFakeQueue();
+     const result = queueComposerMessage({
+@@ -993,6 +1016,49 @@ describe("editQueuedComposerMessage", () => {
+ });
+ 
+ describe("sendQueuedComposerMessageNow", () => {
++  it("restores mixed queued content after rejection and sends its display identities only locally", async () => {
++    const agentReferences = [
++      { profileId: "investigator", name: "调查员", provider: "codex", start: 0, end: 3 },
++      { profileId: "reviewer", name: "审核员", provider: "codex", start: 9, end: 12 },
++    ];
++    const attachments: ComposerAttachment[] = [
++      { kind: "image", metadata: imageWithId("before"), inlineOffset: 8 },
++      { kind: "image", metadata: imageWithId("after"), inlineOffset: 13 },
++    ];
++    const item = { id: "mixed", text: "调查员 /tdd，审核员。", attachments, agentReferences };
++    const queue = createFakeQueue(new Map([["agent", [item]]]));
++    const submission = createFakeStream();
++    const rejected = createFakeSendClient({ rejection: new Error("rejected") });
++    const send = (client: ComposerSendClient) =>
++      sendQueuedComposerMessageNow({
++        agentId: "agent",
++        messageId: "mixed",
++        queue,
++        submitMessage: (input) =>
++          dispatchComposerAgentMessage({
++            ...input,
++            client,
++            agentId: "agent",
++            submission,
++            encodeImages: passthroughEncodeImages,
++          }),
++      });
++    expect(await send(rejected)).toEqual({ status: "failed", errorMessage: "rejected" });
++    expect(queue.state.get("agent")).toEqual([item]);
++    expect(submission.tail.get("agent")).toEqual([]);
++    const accepted = createFakeSendClient();
++    expect(await send(accepted)).toEqual({ status: "submitted" });
++    expect(queue.state.get("agent")).toEqual([]);
++    expect(
++      submission.tail.get("agent")?.filter((entry) => entry.kind === "user_message"),
++    ).toMatchObject([{ text: item.text, agentReferences }]);
++    expect(accepted.calls[0]?.options).not.toHaveProperty("agentReferences");
++    expect(accepted.calls[0]?.options.images).toEqual([
++      { data: "before", mimeType: "image/png" },
++      { data: "after", mimeType: "image/png" },
++    ]);
++  });
++
+   it("returns missing without submitting when the message id is gone", async () => {
+     const queue = createFakeQueue();
+     const submitted: Array<{ text: string; attachments: ComposerAttachment[] }> = [];
+diff --git a/packages/app/src/composer/actions.ts b/packages/app/src/composer/actions.ts
+index 5a09ff6..3585242 100644
+--- a/packages/app/src/composer/actions.ts
++++ b/packages/app/src/composer/actions.ts
+@@ -1,4 +1,4 @@
+-import type { AgentReference } from "./references/agent-reference";
++import { validAgentReferences, type AgentReference } from "./references/agent-reference";
+ import type { SelectedFile } from "@/attachments/selected-file";
+ import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
+ import type { ForgeSearchItem } from "@getpaseo/protocol/messages";
+@@ -23,6 +23,7 @@ import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker
+ import { i18n } from "@/i18n/i18next";
+ 
+ export interface QueuedComposerMessage {
++  agentReferences?: AgentReference[];
+   id: string;
+   text: string;
+   attachments: ComposerAttachment[];
+@@ -236,6 +237,7 @@ export async function dispatchComposerAgentMessage(
+ }
+ 
+ export interface QueueComposerMessageInput {
++  agentReferences?: AgentReference[];
+   agentId: string;
+   text: string;
+   attachments: ComposerAttachment[];
+@@ -255,6 +257,18 @@ export function queueComposerMessage(input: QueueComposerMessageInput): QueueCom
+     id: generateMessageId(),
+     text: trimmed,
+     attachments: input.attachments,
++    ...(input.agentReferences?.length
++      ? {
++          agentReferences: validAgentReferences(
++            trimmed,
++            input.agentReferences.map((reference) => ({
++              ...reference,
++              start: reference.start - (input.text.length - input.text.trimStart().length),
++              end: reference.end - (input.text.length - input.text.trimStart().length),
++            })),
++          ),
++        }
++      : {}),
+   };
+   input.queue.write((prev) => {
+     const next = new Map(prev);
+@@ -271,6 +285,7 @@ export interface EditQueuedComposerMessageInput {
+ }
+ 
+ export interface EditQueuedComposerMessageResult {
++  agentReferences?: AgentReference[];
+   text: string;
+   attachments: UserComposerAttachment[];
+ }
+@@ -291,6 +306,7 @@ export function editQueuedComposerMessage(
+   return {
+     text: item.text,
+     attachments: userAttachmentsOnly(item.attachments),
++    ...(item.agentReferences ? { agentReferences: item.agentReferences } : {}),
+   };
+ }
+ 
+@@ -298,7 +314,11 @@ export interface SendQueuedComposerMessageNowInput {
+   agentId: string;
+   messageId: string;
+   queue: QueueWriter;
+-  submitMessage: (input: { text: string; attachments: ComposerAttachment[] }) => Promise<void>;
++  submitMessage: (input: {
++    text: string;
++    attachments: ComposerAttachment[];
++    agentReferences?: AgentReference[];
++  }) => Promise<void>;
+   failedToSendMessage?: string;
+ }
+ 
+@@ -321,7 +341,11 @@ export async function sendQueuedComposerMessageNow(
+     return next;
+   });
+   try {
+-    await input.submitMessage({ text: item.text, attachments: item.attachments });
++    await input.submitMessage({
++      text: item.text,
++      attachments: item.attachments,
++      ...(item.agentReferences ? { agentReferences: item.agentReferences } : {}),
++    });
+     return { status: "submitted" };
+   } catch (error) {
+     input.queue.write((prev) => {
+diff --git a/packages/app/src/composer/index.tsx b/packages/app/src/composer/index.tsx
+index ca2685f..c9bb357 100644
+--- a/packages/app/src/composer/index.tsx
++++ b/packages/app/src/composer/index.tsx
+@@ -1917,11 +1917,28 @@ function ComposerContentImpl({
+   );
+ 
+   const queueMessage = useCallback(
+-    (queuedMessage: string, queuedAttachments: ComposerAttachment[]) => {
++    (
++      queuedMessage: string,
++      queuedAttachments: ComposerAttachment[],
++      references?: AgentReference[],
++    ) => {
++      const draft =
++        draftKey === undefined ? undefined : useDraftStore.getState().getDraftInput(draftKey);
++      // Queue-button payloads are trimmed; display ranges still belong to the raw draft.
++      const referenceText = draft?.text ?? queuedMessage;
++      const leadingSpace = referenceText.length - referenceText.trimStart().length;
+       const result = queueComposerMessage({
+         agentId,
+-        text: queuedMessage,
++        text: queuedMessage.trim(),
+         attachments: queuedAttachments,
++        agentReferences:
++          references ??
++          draft?.agentReferences?.map((reference) =>
++            Object.assign({}, reference, {
++              start: reference.start - leadingSpace,
++              end: reference.end - leadingSpace,
++            }),
++          ),
+         queue: queueWriter,
+       });
+       if (!result.queued) return;
+@@ -1933,6 +1950,7 @@ function ComposerContentImpl({
+     },
+     [
+       agentId,
++      draftKey,
+       clearSentAttachments,
+       queueWriter,
+       resetSuppression,
+@@ -1972,7 +1990,7 @@ function ComposerContentImpl({
+         // transport is disconnected, because the parent decides the failure mode.
+         canSubmit: Boolean(sendAgentMessageRef.current || onSubmitMessageRef.current),
+         queueMessage: ({ message: queuedText, attachments: queuedAttachments }) => {
+-          queueMessage(queuedText, queuedAttachments);
++          queueMessage(queuedText, queuedAttachments, agentReferences);
+         },
+         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
+           if (submitBehavior !== "preserve-and-lock") {
+@@ -1992,6 +2010,18 @@ function ComposerContentImpl({
+         },
+         failedToSendMessage: t("composer.errors.failedToSend"),
+       });
++      if (
++        result === "failed" &&
++        submitBehavior !== "preserve-and-lock" &&
++        draftKey !== undefined &&
++        agentReferences.length
++      ) {
++        // The restored text may still be awaiting after-paint publication.
++        useDraftStore.getState().updateDraftInput({
++          draftKey,
++          update: (restored) => ({ ...restored, text: outgoingMessage.trim(), agentReferences }),
++        });
++      }
+       completeSubmit({
+         result,
+         outgoingAttachments,
+@@ -2325,8 +2355,17 @@ function ComposerContentImpl({
+       if (!result) return;
+       replaceUserInput(result.text);
+       setSelectedAttachments(result.attachments);
++      if (draftKey !== undefined)
++        useDraftStore.getState().updateDraftInput({
++          draftKey,
++          update: (draft) => ({
++            ...draft,
++            text: result.text,
++            agentReferences: result.agentReferences,
++          }),
++        });
+     },
+-    [agentId, queueWriter, replaceUserInput, setSelectedAttachments],
++    [agentId, draftKey, queueWriter, replaceUserInput, setSelectedAttachments],
+   );
+ 
+   const handleSendQueuedNow = useCallback(
+@@ -2337,8 +2376,8 @@ function ComposerContentImpl({
+         agentId,
+         messageId: id,
+         queue: queueWriter,
+-        submitMessage: ({ text, attachments: queuedAttachments }) =>
+-          submitMessage(text, queuedAttachments),
++        submitMessage: ({ text, attachments: queuedAttachments, agentReferences }) =>
++          submitMessage(text, queuedAttachments, agentReferences),
+         failedToSendMessage: t("composer.errors.failedToSend"),
+       });
+       if (result.status === "failed") {
+diff --git a/packages/app/src/plugins/composer-enhancement.ts b/packages/app/src/plugins/composer-enhancement.ts
+index b318d47..d29b81f 100644
+--- a/packages/app/src/plugins/composer-enhancement.ts
++++ b/packages/app/src/plugins/composer-enhancement.ts
+@@ -15,7 +15,7 @@ export function useComposerEnhancement(serverId: string): Enhancement {
+   const values = definition.schema.safeParse(settings.values);
+   if (!values.success) return DISABLED;
+   return {
+-    inlineAgents: true,
++    inlineAgents: values.data.inlineAgents !== false,
+     inlineSkills: values.data.inlineSkills === true,
+     inlineImages: values.data.inlineImages === true,
+   };
+diff --git a/packages/app/src/runtime/host-runtime.test.ts b/packages/app/src/runtime/host-runtime.test.ts
+index 39da25f..95b892c 100644
+--- a/packages/app/src/runtime/host-runtime.test.ts
++++ b/packages/app/src/runtime/host-runtime.test.ts
+@@ -4523,71 +4523,86 @@ describe("HostRuntimeStore", () => {
+     useSessionStore.getState().clearSession(host.serverId);
+   });
+ 
+-  it("submits an automatically drained message through the submission producer", async () => {
+-    const host = makeHost({ serverId: "srv_drain_submission" });
+-    const fakeClient = new FakeDaemonClient();
+-    const send = new Deferred<void>();
+-    fakeClient.sendAgentMessageResponses.push(send.promise);
+-    const store = new HostRuntimeStore({
+-      deps: {
+-        createClient: () => fakeClient as unknown as DaemonClient,
+-        connectToDaemon: async () => ({
+-          client: fakeClient as unknown as DaemonClient,
+-          serverId: host.serverId,
+-          hostname: null,
+-        }),
+-        getClientId: async () => "cid_drain_submission",
+-      },
+-    });
+-    const sessionStore = useSessionStore.getState();
+-    sessionStore.initializeSession(host.serverId, fakeClient as unknown as DaemonClient, 1);
+-    sessionStore.updateSessionServerInfo(host.serverId, {
+-      serverId: host.serverId,
+-      hostname: null,
+-      version: null,
+-      features: { canonicalSubmittedPrompts: true },
+-    });
+-    sessionStore.setQueuedMessages(
+-      host.serverId,
+-      new Map([
+-        [
+-          "agent",
++  it.each([false, true])(
++    "submits an automatically drained message through the submission producer (Agent references: %s)",
++    async (referenced) => {
++      const text = referenced ? "调查员 /tdd，审核员" : "read this file";
++      const agentReferences = referenced
++        ? [
++            { profileId: "investigator", name: "调查员", provider: "codex", start: 0, end: 3 },
++            { profileId: "reviewer", name: "审核员", provider: "codex", start: 9, end: 12 },
++          ]
++        : undefined;
++      const host = makeHost({ serverId: "srv_drain_submission" });
++      const fakeClient = new FakeDaemonClient();
++      const send = new Deferred<void>();
++      fakeClient.sendAgentMessageResponses.push(send.promise);
++      const store = new HostRuntimeStore({
++        deps: {
++          createClient: () => fakeClient as unknown as DaemonClient,
++          connectToDaemon: async () => ({
++            client: fakeClient as unknown as DaemonClient,
++            serverId: host.serverId,
++            hostname: null,
++          }),
++          getClientId: async () => "cid_drain_submission",
++        },
++      });
++      const sessionStore = useSessionStore.getState();
++      sessionStore.initializeSession(host.serverId, fakeClient as unknown as DaemonClient, 1);
++      sessionStore.updateSessionServerInfo(host.serverId, {
++        serverId: host.serverId,
++        hostname: null,
++        version: null,
++        features: { canonicalSubmittedPrompts: true },
++      });
++      sessionStore.setQueuedMessages(
++        host.serverId,
++        new Map([
+           [
+-            {
+-              id: "queued-with-attachment",
+-              text: "read this file",
+-              attachments: [
+-                {
+-                  kind: "workspace_file" as const,
+-                  path: "src/main.ts",
+-                  selection: { kind: "whole_file" as const },
+-                },
+-              ],
+-            },
++            "agent",
++            [
++              {
++                id: "queued-with-attachment",
++                text,
++                agentReferences,
++                attachments: [
++                  {
++                    kind: "workspace_file" as const,
++                    path: "src/main.ts",
++                    selection: { kind: "whole_file" as const },
++                  },
++                ],
++              },
++            ],
+           ],
+-        ],
+-      ]),
+-    );
+-
+-    store.drainQueuedAgentMessage(host.serverId, "agent");
+-    await fakeClient.waitForSentMessages(1);
++        ]),
++      );
+ 
+-    // The row and the pending submission must exist while the RPC is still in flight —
+-    // the user sees their message and the working footer immediately, exactly as when
+-    // they press send.
+-    const session = useSessionStore.getState().sessions[host.serverId];
+-    const tail = session?.agentStreamTail.get("agent") ?? [];
+-    expect(tail).toHaveLength(1);
+-    expect(tail[0]).toMatchObject({
+-      kind: "user_message",
+-      text: "read this file",
+-      attachments: [{ type: "text", title: "main.ts", text: "Workspace file: src/main.ts" }],
+-    });
+-    expect(session?.messageSubmissions.get("agent")).toBeDefined();
++      store.drainQueuedAgentMessage(host.serverId, "agent");
++      await fakeClient.waitForSentMessages(1);
++
++      // The row and the pending submission must exist while the RPC is still in flight —
++      // the user sees their message and the working footer immediately, exactly as when
++      // they press send.
++      const session = useSessionStore.getState().sessions[host.serverId];
++      const tail = session?.agentStreamTail.get("agent") ?? [];
++      expect(tail).toHaveLength(1);
++      expect(tail[0]).toMatchObject({
++        kind: "user_message",
++        text,
++        ...(agentReferences ? { agentReferences } : {}),
++        attachments: [{ type: "text", title: "main.ts", text: "Workspace file: src/main.ts" }],
++      });
++      expect(session?.messageSubmissions.get("agent")).toBeDefined();
++      expect(fakeClient.sentAgentMessages[0]?.[1]).toContain(text);
++      expect(fakeClient.sentAgentMessages[0]?.[2]).not.toHaveProperty("agentReferences");
++      expect(fakeClient.sentAgentMessages[0]?.[2]?.activeTurnBehavior).toBe("steer");
+ 
+-    send.resolve();
+-    useSessionStore.getState().clearSession(host.serverId);
+-  });
++      send.resolve();
++      useSessionStore.getState().clearSession(host.serverId);
++    },
++  );
+ 
+   it("restores an automatically drained message when sending fails", async () => {
+     const host = makeHost({ serverId: "srv_failed_queue_drain" });
+diff --git a/packages/app/src/runtime/host-runtime.ts b/packages/app/src/runtime/host-runtime.ts
+index e4b5cc4..8c9e9fe 100644
+--- a/packages/app/src/runtime/host-runtime.ts
++++ b/packages/app/src/runtime/host-runtime.ts
+@@ -2901,7 +2901,7 @@ export class HostRuntimeStore {
+           useSessionStore.getState().sessions[serverId]?.queuedMessages.get(queuedAgentId) ?? [],
+         write: (update) => useSessionStore.getState().setQueuedMessages(serverId, update),
+       },
+-      submitMessage: async ({ text, attachments }) => {
++      submitMessage: async ({ text, attachments, agentReferences }) => {
+         const supportsForgeAttachments =
+           useSessionStore.getState().sessions[serverId]?.serverInfo?.features?.forgeSearch === true;
+         await dispatchComposerAgentMessage({
+@@ -2909,6 +2909,7 @@ export class HostRuntimeStore {
+           agentId,
+           text,
+           attachments,
++          agentReferences,
+           attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
+             supportsForgeAttachments,
+           }),
+diff --git a/packages/app/src/stores/draft-store/migration.test.ts b/packages/app/src/stores/draft-store/migration.test.ts
+index 218e74c..31bdc8c 100644
+--- a/packages/app/src/stores/draft-store/migration.test.ts
++++ b/packages/app/src/stores/draft-store/migration.test.ts
+@@ -116,6 +116,48 @@ function workspaceReviewAttachment(): Extract<ComposerAttachment, { kind: "revie
+ }
+ 
+ describe("draft-store migration", () => {
++  it("restores a mixed Agent draft through validated storage without deleting other drafts", async () => {
++    const backing = createMemoryStorage();
++    const draft = {
++      text: "调查员 /tdd，审核员。",
++      agentReferences: [
++        { profileId: "investigator", name: "调查员", provider: "codex", start: 0, end: 3 },
++        { profileId: "reviewer", name: "审核员", provider: "codex", start: 9, end: 12 },
++      ],
++      attachments: ["before", "after"].map((id, index) => ({
++        kind: "image",
++        inlineOffset: index === 0 ? 8 : 13,
++        metadata: {
++          id,
++          mimeType: "image/png",
++          storageType: "desktop-file",
++          storageKey: "/fixture/" + id,
++          fileName: id + ".png",
++          byteSize: 42,
++          createdAt: 1,
++        },
++      })),
++    };
++    const persistedState = {
++      drafts: {
++        "agent:host:one": { input: draft, lifecycle: "active", updatedAt: 1, version: 1 },
++        "agent:host:two": activeDraft("ordinary draft", 1),
++      },
++      createModalDraft: null,
++    };
++    backing.values.set("paseo-drafts", JSON.stringify({ state: persistedState, version: 5 }));
++    const storage = createValidatedPersistStorage(backing, PersistedDraftStoreSchema);
++    const stored = await storage.getItem("paseo-drafts");
++    expect(stored?.state).toEqual(persistedState);
++    const migrated = await migratePersistedState(stored?.state, {
++      migrateLegacyImages: passThroughMigrateLegacyImages,
++      nowMs: 2,
++    });
++    expect(migrated.drafts["agent:host:one"]?.input).toEqual(draft);
++    expect(migrated.drafts["agent:host:two"]?.input.text).toBe("ordinary draft");
++    expect(backing.values.has("paseo-drafts")).toBe(true);
++  });
++
+   it("keeps a supported legacy draft for migration", async () => {
+     const backing = createMemoryStorage();
+     const legacyState = {
+diff --git a/packages/app/src/stores/draft-store/migration.ts b/packages/app/src/stores/draft-store/migration.ts
+index 7d1756f..bef23a0 100644
+--- a/packages/app/src/stores/draft-store/migration.ts
++++ b/packages/app/src/stores/draft-store/migration.ts
+@@ -1,3 +1,4 @@
++import { AgentReferenceSchema, validAgentReferences } from "@/composer/references/agent-reference";
+ import type { AttachmentMetadata, UserComposerAttachment } from "@/attachments/types";
+ import { isLegacyNewWorkspaceDraftKey, NEW_WORKSPACE_DRAFT_KEY } from "@/stores/draft-keys";
+ import { z } from "zod";
+@@ -76,6 +77,7 @@ const LegacyAttachmentMetadataSchema = AttachmentMetadataSchema.extend({
+ type PersistedImage = PersistedDraftImage | z.infer<typeof LegacyAttachmentMetadataSchema>;
+ 
+ const RawDraftInputSchema = z.strictObject({
++  agentReferences: z.array(AgentReferenceSchema).optional(),
+   text: z.string().optional(),
+   attachments: z.array(PersistedComposerAttachmentSchema).optional(),
+   images: z
+@@ -161,6 +163,9 @@ export async function migrateDraftInput(
+ 
+   return {
+     text: typeof rawInput.text === "string" ? rawInput.text : "",
++    ...(rawInput.agentReferences
++      ? { agentReferences: validAgentReferences(rawInput.text ?? "", rawInput.agentReferences) }
++      : {}),
+     attachments: [...attachments, ...legacyImagesToAttachments(migratedImages)],
+   };
+ }
+diff --git a/packages/app/src/stores/session-store.ts b/packages/app/src/stores/session-store.ts
+index 49c7010..a9e1922 100644
+--- a/packages/app/src/stores/session-store.ts
++++ b/packages/app/src/stores/session-store.ts
+@@ -1,3 +1,4 @@
++import type { QueuedComposerMessage } from "@/composer/actions";
+ import equal from "fast-deep-equal";
+ import { create } from "zustand";
+ import { subscribeWithSelector } from "zustand/middleware";
+@@ -23,7 +24,6 @@ import {
+   type MessageSubmissionRejectionOutcome,
+ } from "@/composer/submission/model";
+ import type { PendingPermission } from "@/types/shared";
+-import type { ComposerAttachment } from "@/attachments/types";
+ import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
+ import type {
+   AgentPermissionRequest,
+@@ -525,10 +525,7 @@ export interface SessionState {
+   fileExplorer: Map<string, AgentFileExplorerState>;
+ 
+   // Queued messages
+-  queuedMessages: Map<
+-    string,
+-    Array<{ id: string; text: string; attachments: ComposerAttachment[] }>
+-  >;
++  queuedMessages: Map<string, QueuedComposerMessage[]>;
+ }
+ 
+ // Global store state
+@@ -711,10 +708,8 @@ interface SessionStoreActions {
+   setQueuedMessages: (
+     serverId: string,
+     value:
+-      | Map<string, Array<{ id: string; text: string; attachments: ComposerAttachment[] }>>
+-      | ((
+-          prev: Map<string, Array<{ id: string; text: string; attachments: ComposerAttachment[] }>>,
+-        ) => Map<string, Array<{ id: string; text: string; attachments: ComposerAttachment[] }>>),
++      | Map<string, QueuedComposerMessage[]>
++      | ((prev: Map<string, QueuedComposerMessage[]>) => Map<string, QueuedComposerMessage[]>),
+   ) => void;
+ 
+   // Hydration
+diff --git a/packages/plugin/src/client/contracts.ts b/packages/plugin/src/client/contracts.ts
+index 63164f4..10190b5 100644
+--- a/packages/plugin/src/client/contracts.ts
++++ b/packages/plugin/src/client/contracts.ts
+@@ -37,6 +37,7 @@ import type { PluginNotificationOpenHandler } from "./notifications.js";
+ import type { SettingsDefinition } from "../settings.js";
+ 
+ export interface ComposerEnhancementPreferences {
++  inlineAgents?: boolean;
+   inlineSkills: boolean;
+   inlineImages: boolean;
+ }

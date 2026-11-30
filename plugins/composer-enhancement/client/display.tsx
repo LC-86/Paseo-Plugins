@@ -14,12 +14,14 @@ export const messages = defineTranslations({
       display: "Composer display",
       skills: "Inline skills",
       images: "Inline images",
+      agents: "Inline Agent references",
       unavailable: "Composer Enhancement requires the macOS trial.",
     },
     "zh-CN": {
       display: "输入框显示",
       skills: "行内技能",
       images: "行内图片",
+      agents: "行内智能体引用",
       unavailable: "请在 macOS 试用版中使用输入框增强。",
     },
   },
@@ -52,6 +54,15 @@ export function DisplaySettings({ theme }: PluginSurfaceProps) {
           disabled={settings.saving}
           onValueChange={(inlineImages) => {
             void settings.save({ ...settings.values, inlineImages }, settings.revision);
+          }}
+        />
+        <SettingsSwitch
+          label={t("agents")}
+          testID="composer-enhancement-inline-agents"
+          value={settings.values.inlineAgents}
+          disabled={settings.saving}
+          onValueChange={(inlineAgents) => {
+            void settings.save({ ...settings.values, inlineAgents }, settings.revision);
           }}
         />
       </SettingsCard>

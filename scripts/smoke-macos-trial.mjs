@@ -89,9 +89,10 @@ try {
   assert.notEqual(listen, "127.0.0.1:6768");
   assert.equal((await cli("daemon", "config", "get", "daemon.relay.enabled")).value, false);
 
-  await page.goto(`paseo://app/settings/hosts/${encodeURIComponent(serverId)}/plugins`);
+  const gallery = `paseo://app/settings/hosts/${encodeURIComponent(serverId)}/plugins`;
+  await page.goto(gallery);
   await page.getByTestId("plugin-gallery-menu").click();
-  await page.getByText("Install from source", { exact: true }).click();
+  await page.getByText(/^(Install from source|从来源安装)$/).click();
   await page.getByTestId("plugin-source-input").fill(pluginSource);
   await page.getByTestId("plugin-install-confirm").click();
   const row = page.getByTestId(`plugin-row-${pluginId}`);
@@ -99,6 +100,25 @@ try {
   await expect.poll(async () => (await cli("plugin", "ls", pluginId))[0]?.status).toBe("running");
   await page.screenshot({ path: path.join(artifacts, "composer-trial-plugin-installed.png") });
 
+  await row.click();
+  const skills = page.getByTestId("composer-enhancement-inline-skills").getByRole("switch");
+  const images = page.getByTestId("composer-enhancement-inline-images").getByRole("switch");
+  await expect(skills).toBeChecked();
+  await expect(images).toBeChecked();
+  await skills.click();
+  await expect(skills).not.toBeChecked();
+  await expect(images).toBeChecked();
+  await skills.click();
+  await expect(skills).toBeChecked();
+  await images.click();
+  await expect(images).not.toBeChecked();
+  await expect(skills).toBeChecked();
+  await page.reload();
+  await expect(images).not.toBeChecked();
+  await expect(skills).toBeChecked();
+  await page.screenshot({ path: path.join(artifacts, "composer-trial-plugin-settings.png") });
+
+  await page.goto(gallery);
   const toggle = row.getByRole("switch");
   await expect(toggle).toBeChecked();
   await toggle.click();
@@ -106,7 +126,7 @@ try {
   await expect.poll(async () => (await cli("plugin", "ls", pluginId))[0]?.status).toBe("disabled");
   assert.equal(await readFile(otherConfig, "utf8"), sentinel);
   await assert.rejects(readFile(path.join(otherHome, "paseo.pid")), { code: "ENOENT" });
-  console.log("Trial daemon, bundled plugin installation, and plugin switch verified.");
+  console.log("Trial daemon, bundled plugin installation, and display settings verified.");
 } finally {
   await browser?.close().catch(() => {});
   if (child.exitCode === null && child.signalCode === null) {

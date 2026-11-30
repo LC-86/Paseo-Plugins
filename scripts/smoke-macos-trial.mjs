@@ -304,9 +304,24 @@ try {
   await expect(composer).toHaveText(
     testSentReferences ? /请查看这张图 .*image\.png.*并说明问题/ : /before .*image\.png.*after/,
   );
-  await expect(image).toContainText(/image\.png · \d+ B/);
+  await expect(image).toContainText(/image\.png · \d+(?:\.\d+)? (?:KB|B)/);
   if (testSentReferences) {
     await expectLoadedThumbnail(image);
+    const skillStyle = await composer.locator("[data-inline-skill]").evaluate((element) => {
+      const { fontSize, fontWeight } = getComputedStyle(element);
+      return { fontSize: Number.parseFloat(fontSize), fontWeight };
+    });
+    const imageTypography = await image.evaluate((chip) =>
+      [".cm-composer-image-filename", ".cm-composer-image-size"].map((className) => {
+        const element = chip.querySelector(className);
+        if (!element) throw new Error("Missing inline image label");
+        const { fontSize, fontWeight } = getComputedStyle(element);
+        return { fontSize: Number.parseFloat(fontSize), fontWeight };
+      }),
+    );
+    assert.equal(imageTypography[0].fontWeight, skillStyle.fontWeight);
+    assert.ok(imageTypography[0].fontSize < skillStyle.fontSize);
+    assert.ok(imageTypography[1].fontSize < imageTypography[0].fontSize);
     await expect(image).toHaveCSS("color", "rgb(0, 87, 229)");
     await expect(image).toHaveCSS("background-color", "rgb(237, 245, 255)");
   }
@@ -332,6 +347,30 @@ try {
       await expect(sentImage).toHaveCSS("background-color", "rgb(237, 245, 255)");
       await expect(sentImage).toHaveCSS("color", "rgb(0, 87, 229)");
       await expectLoadedThumbnail(sentImage);
+      const alignment = await sentImage.evaluate((chip) => {
+        const name = chip.querySelector("span");
+        if (!name) throw new Error("Missing file name");
+        const probe = document.createElement("span");
+        probe.style.display = "inline-block";
+        probe.style.width = "0";
+        probe.style.height = "0";
+        const nameProbe = probe.cloneNode();
+        name.append(nameProbe);
+        chip.after(probe);
+        const { marginInlineStart, marginInlineEnd } = getComputedStyle(chip);
+        const baselineDelta = Math.abs(
+          nameProbe.getBoundingClientRect().y - probe.getBoundingClientRect().y,
+        );
+        probe.remove();
+        nameProbe.remove();
+        return {
+          baselineDelta,
+          startGap: Number.parseFloat(marginInlineStart),
+          endGap: Number.parseFloat(marginInlineEnd),
+        };
+      });
+      assert.ok(alignment.startGap >= 2 && alignment.endGap >= 2);
+      assert.ok(alignment.baselineDelta <= 1, JSON.stringify(alignment));
       const bounds = await sentImage.locator("img").boundingBox();
       assert.ok(bounds && bounds.width >= 10 && bounds.width < 22);
       await expect(

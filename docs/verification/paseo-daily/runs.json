@@ -1,0 +1,41 @@
+{
+  "references": {
+    "build": {
+      "profile": "trial",
+      "projectCommit": "3597a96969ce428e2c7874186bfa07a10ec1e6ae",
+      "upstreamCommit": "57bdc689cc2db3b310e3588cf535137114a317d4",
+      "sourceState": "clean",
+      "bundle": "Paseo Composer Trial.app",
+      "fingerprint": {
+        "rendererSha256": "704de3fc8e446f54ce9ce60a0ffc228be67e4f89658238311afaf0a4fdc41c6f",
+        "signatureResourcesSha256": "405502d5c555d7acc46a8ca34745eded28833a8e23ad5d9c237910c0c5ae08b8",
+        "asarSha256": "5124e3f09dca6256a0c553345e8bccec7c455f31f9bce25ab2370540b3279a09"
+      }
+    },
+    "check": "references",
+    "archiveSha256": "c95b6e18e9ab64aecaff909925cc066ad30b03f7151bb218cbc121292fe8741c",
+    "smokeSha256": "c4b4327dceebaebe398c5d96f2a9258de0d7b48b6c3dc4652438e6f013f18594",
+    "runId": "20261130-142516-8fa988",
+    "status": "PASS"
+  },
+  "replacement": {
+    "build": {
+      "profile": "daily",
+      "projectCommit": "3597a96969ce428e2c7874186bfa07a10ec1e6ae",
+      "upstreamCommit": "57bdc689cc2db3b310e3588cf535137114a317d4",
+      "sourceState": "clean",
+      "bundle": "Paseo.app",
+      "fingerprint": {
+        "rendererSha256": "704de3fc8e446f54ce9ce60a0ffc228be67e4f89658238311afaf0a4fdc41c6f",
+        "signatureResourcesSha256": "a7e065b5bc1014fcbc1e23608cdeb89a3f4724079af285588792ca3f5f38a27d",
+        "asarSha256": "a1aeca7e62ea9189c5e1650d3065c584bcdd31af46af020febe8ed395f8e011a"
+      }
+    },
+    "check": "replacement",
+    "archiveSha256": "d7d432258d532cbb101b7c3836f926d3e91bfae0e4e89d05a27527ad871194d4",
+    "currentArchiveSha256": "40ab10beec479f7e23c72f8315bce8f827bf7afb933fbc94d30d3654feebb952",
+    "smokeSha256": "16d356fc182a65cb0e388a2262e85d1e8e8d26141c21873230c9947bb8ca2001",
+    "runId": "20261130-142529-62bf07",
+    "status": "PASS"
+  }
+}

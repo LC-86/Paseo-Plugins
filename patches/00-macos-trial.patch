@@ -27,7 +27,7 @@ index 957280d..7ae6798 100755
 +TRIAL_HOME="${HOME}/Library/Application Support/Paseo Composer Trial/paseo-home"
 +exec env -u PASEO_HOST PASEO_HOME="${TRIAL_HOME}" PASEO_LISTEN=127.0.0.1:0 PASEO_RELAY_ENABLED=false ELECTRON_RUN_AS_NODE=1 PASEO_NODE_ENV=production PASEO_CLI="${SCRIPT_PATH}" "${APP_EXECUTABLE}" --disable-warning=DEP0040 "${RUNNER_PATH}" node-script "${CLI_ENTRYPOINT}" "$@"
 diff --git a/packages/desktop/electron-builder.yml b/packages/desktop/electron-builder.yml
-index 8634d1f..2a1a266 100644
+index 8634d1f..7d55da7 100644
 --- a/packages/desktop/electron-builder.yml
 +++ b/packages/desktop/electron-builder.yml
 @@ -1,13 +1,8 @@
@@ -64,7 +64,7 @@ index 8634d1f..2a1a266 100644
 -  notarize: true
 -  entitlements: build/entitlements.mac.plist
 -  entitlementsInherit: build/entitlements.mac.inherit.plist
-+  identity: '-'
++  identity: "-"
 +  hardenedRuntime: false
 +  notarize: false
    extraResources:

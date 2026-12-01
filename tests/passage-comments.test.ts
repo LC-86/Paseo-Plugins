@@ -126,3 +126,139 @@ test("hand-written labels are not passage comments", () => {
   assert.equal(parsePassageComments("<quote>\nx\n</quote>"), null);
   assert.equal(parsePassageComments("plain message"), null);
 });
+
+// #22: several comments in one message.
+
+const MIXED = [
+  "先说结论：重试只在请求失败时发生。",
+  "",
+  "- 发送前自动保存草稿",
+  "- 发送失败时保留草稿",
+  "- 发送成功后清空草稿",
+  "",
+  "```ts",
+  "function retry() {",
+  "  const attempts = 3;",
+  "",
+  "  for (let i = 0; i < attempts; i++) {",
+  "    if (send()) return true;",
+  "  }",
+  "  return false;",
+  "}",
+  "```",
+].join("\n");
+
+const MIXED_CODE = [
+  "```ts",
+  "function retry() {",
+  "  const attempts = 3;",
+  "",
+  "  for (let i = 0; i < attempts; i++) {",
+  "    if (send()) return true;",
+  "  }",
+  "  return false;",
+  "}",
+  "```",
+].join("\n");
+
+test("a paragraph, the second list item and a multi-line code block each quote only themselves", () => {
+  const quotes = quotable(MIXED).map((block) => [block.kind, block.quote]);
+  assert.deepEqual(quotes, [
+    ["paragraph", "先说结论：重试只在请求失败时发生。"],
+    ["listItem", "发送前自动保存草稿"],
+    ["listItem", "发送失败时保留草稿"],
+    ["listItem", "发送成功后清空草稿"],
+    ["code", MIXED_CODE],
+  ]);
+});
+
+test("two comments in one draft come back in order, each with its own quote", () => {
+  const message =
+    "请看两处：" +
+    formatPassageComment({ quote: "发送失败时保留草稿", comment: "关闭应用后还在吗？" }) +
+    "另外，" +
+    formatPassageComment({ quote: MIXED_CODE, comment: "空行之后为什么从 0 开始？" }) +
+    "谢谢。";
+  assert.deepEqual(parsePassageComments(message), [
+    { type: "text", text: "请看两处：" },
+    { type: "comment", quote: "发送失败时保留草稿", comment: "关闭应用后还在吗？" },
+    { type: "text", text: "另外，" },
+    { type: "comment", quote: MIXED_CODE, comment: "空行之后为什么从 0 开始？" },
+    { type: "text", text: "谢谢。" },
+  ]);
+});
+
+test("comments saved back to back stay two comments with nothing between them", () => {
+  const message =
+    "前文" +
+    formatPassageComment({ quote: "A", comment: "一" }) +
+    formatPassageComment({ quote: "B", comment: "二" }) +
+    "后文";
+  assert.deepEqual(parsePassageComments(message), [
+    { type: "text", text: "前文" },
+    { type: "comment", quote: "A", comment: "一" },
+    { type: "comment", quote: "B", comment: "二" },
+    { type: "text", text: "后文" },
+  ]);
+});
+
+test("the same quote commented twice stays two comments, each with its own comment", () => {
+  const quote = "重试只在请求失败时发生。";
+  const message =
+    formatPassageComment({ quote, comment: "这里指正文" }) +
+    formatPassageComment({ quote, comment: "这里指列表" });
+  assert.deepEqual(parsePassageComments(message), [
+    { type: "comment", quote, comment: "这里指正文" },
+    { type: "comment", quote, comment: "这里指列表" },
+  ]);
+});
+
+test("a comment group the user broke stays as text and does not swallow the next group", () => {
+  const broken = formatPassageComment({ quote: "A", comment: "一" }).replace("</comment>\n", "");
+  const message = `前文${broken}中间${formatPassageComment({ quote: "B", comment: "二" })}后文`;
+  assert.deepEqual(parsePassageComments(message), [
+    { type: "text", text: `前文${broken}中间` },
+    { type: "comment", quote: "B", comment: "二" },
+    { type: "text", text: "后文" },
+  ]);
+});
+
+test("a group that opens but never closes stays as text with everything after it", () => {
+  const message = "前文\n<passage-comment>\n<quote>\nA\n</quote>\n<comment>\n一\n后文";
+  assert.equal(parsePassageComments(message), null);
+});
+
+test("a quote whose own lines look like the closing tags is kept as text, not cut short", () => {
+  const quote = "```xml\n</quote>\n<comment>\nx\n```";
+  const message = `前文${formatPassageComment({ quote, comment: "这是什么？" })}后文`;
+  assert.equal(parsePassageComments(message), null);
+});
+
+test("tags that do not sit on their own lines are ordinary text", () => {
+  assert.equal(
+    parsePassageComments(
+      "前文<passage-comment>\n<quote>\nA\n</quote>\n<comment>\n一\n</comment>\n</passage-comment>",
+    ),
+    null,
+  );
+});
+
+test("two passages with the same words are two quotable blocks in reply order", () => {
+  const blocks = quotable("重试只在请求失败时发生。\n\n- 先保存\n- 重试只在请求失败时发生。");
+  assert.deepEqual(
+    blocks.map((block) => [block.kind, block.quote]),
+    [
+      ["paragraph", "重试只在请求失败时发生。"],
+      ["listItem", "先保存"],
+      ["listItem", "重试只在请求失败时发生。"],
+    ],
+  );
+});
+
+test("a group at the very end still parses after the host trims the trailing newline", () => {
+  const message = `前文${formatPassageComment({ quote: "A", comment: "一" })}`.trimEnd();
+  assert.deepEqual(parsePassageComments(message), [
+    { type: "text", text: "前文" },
+    { type: "comment", quote: "A", comment: "一" },
+  ]);
+});

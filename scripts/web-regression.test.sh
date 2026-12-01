@@ -103,7 +103,7 @@ check "entry passes no cache path" '! grep -Eq "npm_config_cache|npm-cache/|-v" 
 
 # 8. 安装阶段仍执行 npm ci，并输出可核对的缓存命中/未命中计数（不含耗时）
 check "install runs npm ci with log dir" 'grep -q "npm ci" "$stages"'
-check "npm cache evidence line (counts)" 'grep -Eq "npm-cache evidence: hit=[0-9]+ miss=[0-9]+" $tmp/ok/out.log'
+check "npm cache evidence line (counts)" 'grep -Eq "npm-cache evidence: network_tarballs=[0-9]+ cache_only_tarballs=[0-9]+" $tmp/ok/out.log'
 check "npm cache evidence has no timing" '! grep -E "npm-cache evidence" $tmp/ok/out.log | grep -Eq "[0-9]ms"'
 
 exit $fail

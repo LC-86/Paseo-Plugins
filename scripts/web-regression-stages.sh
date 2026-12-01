@@ -29,12 +29,17 @@ sample_memory &
 sampler=$!
 trap 'kill $sampler 2>/dev/null; export_artifacts' EXIT
 
-# 只统计 npm 日志里 tarball 的缓存命中/未命中次数（不含耗时），作为可核对的复用证据。
+# 以 npm 日志按 tarball URL 区分：经网络下载（fetch GET）与仅由缓存提供（只有 cache hit、无 fetch）。
+# 只输出个数，不含耗时。冷启动时刚写入缓存的包会在同次安装内再被读到，因此不能把 hit 行直接当作复用。
 npm_cache_evidence() {
-  local dir=${NPM_LOGS_DIR:-/tmp/npm-logs} hit miss
-  hit=$(cat "$dir"/*.log 2>/dev/null | grep -E 'http (cache|fetch GET) .*\.tgz' | grep -c '(cache hit)') || true
-  miss=$(cat "$dir"/*.log 2>/dev/null | grep -E 'http (cache|fetch GET) .*\.tgz' | grep -c '(cache miss)') || true
-  log "npm-cache evidence: hit=${hit:-0} miss=${miss:-0}"
+  local dir=${NPM_LOGS_DIR:-/tmp/npm-logs} t fetched hits reused
+  t=$(mktemp -d)
+  cat "$dir"/*.log 2>/dev/null | grep -E 'http fetch GET .*\.tgz' | grep -oE 'https?://[^ ]+\.tgz' | sort -u > "$t/fetched"
+  cat "$dir"/*.log 2>/dev/null | grep -E 'http cache .*\.tgz.*\(cache hit\)' | grep -oE 'https?://[^ ]+\.tgz' | sort -u > "$t/hits"
+  fetched=$(wc -l < "$t/fetched" | tr -d ' ')
+  reused=$(comm -13 "$t/fetched" "$t/hits" | wc -l | tr -d ' ')
+  log "npm-cache evidence: network_tarballs=$fetched cache_only_tarballs=$reused"
+  rm -rf "$t"
 }
 
 install_stage() {

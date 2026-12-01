@@ -29,10 +29,18 @@ sample_memory &
 sampler=$!
 trap 'kill $sampler 2>/dev/null; export_artifacts' EXIT
 
+# 只统计 npm 日志里 tarball 的缓存命中/未命中次数（不含耗时），作为可核对的复用证据。
+npm_cache_evidence() {
+  local dir=${NPM_LOGS_DIR:-/tmp/npm-logs} hit miss
+  hit=$(cat "$dir"/*.log 2>/dev/null | grep -E 'http (cache|fetch GET) .*\.tgz' | grep -c '(cache hit)') || true
+  miss=$(cat "$dir"/*.log 2>/dev/null | grep -E 'http (cache|fetch GET) .*\.tgz' | grep -c '(cache miss)') || true
+  log "npm-cache evidence: hit=${hit:-0} miss=${miss:-0}"
+}
+
 install_stage() {
   # ai-test 工作区不含 .git，而上游 prepare 脚本 (lefthook install) 需要 git 仓库。
   git init -q &&
-    npm ci --no-audit --no-fund &&
+    { npm_config_logs_dir=${NPM_LOGS_DIR:-/tmp/npm-logs} npm ci --no-audit --no-fund --loglevel=http; npm_ci=$?; npm_cache_evidence; [[ $npm_ci == 0 ]]; } &&
     npm run build:server &&
     npm run build:app-deps &&
     limit_metro_workers

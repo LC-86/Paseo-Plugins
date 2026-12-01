@@ -48,3 +48,15 @@
 - 夹具 provider 是测试专用，provider 边界证据只对该夹具的“收到的输入”成立，不代表真实 Claude/Codex 的内部处理。
 - 夹具曾缺少 `prompt.image` 能力，导致带图消息不被 provider 接纳（但 daemon 时间线仍出现该消息）；已补，不是产品缺陷。
 - 环境：默认 3g 下 npm ci/Metro 多次 cgroup OOM（runs 205623、211659、213129 等，不计结论），按 `docs/web-regression.md` 使用一次性 6g/1 slot 副本。
+
+## 正式入口 `scripts/web-regression.sh`（提交 `864dc77` 内容，6g/1 slot 副本，三次）
+
+选择 5 个 spec（含 #22 `passage-comments` 与本票 `passage-draft-retry`）。**没有得到一次完整全绿**：
+
+| run | 结果 | 失败 |
+| --- | --- | --- |
+| `20261202-001651-fb025d` | 71 passed / 2 skipped / 2 failed | 宿主 `composer-autocomplete.spec.ts:714`（斜杠命令浮层高度 220 未低于 180）；`composer-autocomplete.spec.ts:1107`（图片后插入智能体引用的顺序颠倒） |
+| `20261202-003124-cf84b5` | 72 passed / 2 skipped / 1 failed | 仅 `:714`（与 #22 记录 `20261201-220143-251855` 同一用例，#22 复跑通过，判断为偶发） |
+| `20261202-004536-124aab` | 71 passed / 2 skipped / 2 failed（13.9 分钟，机器负载高） | `composer-attachments.spec.ts:63`（图片引用与文字顺序）；`passage-comments.spec.ts:270`（#22 用例，“Copy code”被浮层拦截点击，240 秒超时） |
+
+本票的两个用例（`passage-draft-retry.spec.ts` 主用例、宿主原行对照）在三次正式运行及三次私有单 spec 运行中**全部真实通过**，没有 expected-failure（本版已无 `test.fail`）。失败的均为非本票用例，失败点各不相同（光标/浮层/点击拦截类时序），且每次不同；我没有改动或绕过它们，也不把它们算作通过。#22 的 `:270` 超时属于 #22 的用例，建议由 #22 负责人复核是否为偶发。

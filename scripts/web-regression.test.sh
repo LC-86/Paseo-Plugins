@@ -97,4 +97,13 @@ mkdir "$tmp/bin"; printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ai-test-args"\n'
 PATH=$tmp/bin:$PATH WEB_REGRESSION_SUITE_CMD=true "$repo/scripts/web-regression.sh" "$tmp/ok" >/dev/null 2>&1
 check "entry does not forward WEB_REGRESSION_*" '! grep -q WEB_REGRESSION "$tmp/ai-test-args" && grep -q -- "--type" "$tmp/ai-test-args"'
 
+# 7. 入口显式请求 ai-test 的 npm 下载缓存，不自带路径或存储
+check "entry requests --npm-cache" 'grep -qx -- "--npm-cache" "$tmp/ai-test-args"'
+check "entry passes no cache path" '! grep -Eq "npm_config_cache|npm-cache/|-v" "$tmp/ai-test-args"'
+
+# 8. 安装阶段仍执行 npm ci，并输出可核对的缓存命中/未命中计数（不含耗时）
+check "install runs npm ci with log dir" 'grep -q "npm ci" "$stages"'
+check "npm cache evidence line (counts)" 'grep -Eq "npm-cache evidence: network_tarballs=[0-9]+ cache_only_tarballs=[0-9]+" $tmp/ok/out.log'
+check "npm cache evidence has no timing" '! grep -E "npm-cache evidence" $tmp/ok/out.log | grep -Eq "[0-9]ms"'
+
 exit $fail

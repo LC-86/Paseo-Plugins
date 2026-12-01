@@ -12,6 +12,6 @@ fi
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 payload=$(base64 < "$repo/scripts/web-regression-stages.sh" | tr -d '\n')
 
-exec ai-test run --type web --project "$1" --timeout 3000 \
+exec ai-test run --type web --project "$1" --npm-cache --timeout 3000 \
   --env NODE_OPTIONS=--max-old-space-size=3072 --env E2E_WORKERS=1 -- \
   "echo $payload | base64 -d > /tmp/web-regression-stages.sh && bash /tmp/web-regression-stages.sh"

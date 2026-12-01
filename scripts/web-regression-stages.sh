@@ -29,10 +29,23 @@ sample_memory &
 sampler=$!
 trap 'kill $sampler 2>/dev/null; export_artifacts' EXIT
 
+# 以 npm 日志按 tarball URL 区分：经网络下载（fetch GET）与仅由缓存提供（只有 cache hit、无 fetch）。
+# 只输出个数，不含耗时。冷启动时刚写入缓存的包会在同次安装内再被读到，因此不能把 hit 行直接当作复用。
+npm_cache_evidence() {
+  local dir=${NPM_LOGS_DIR:-/tmp/npm-logs} t fetched hits reused
+  t=$(mktemp -d)
+  cat "$dir"/*.log 2>/dev/null | grep -E 'http fetch GET .*\.tgz' | grep -oE 'https?://[^ ]+\.tgz' | sort -u > "$t/fetched"
+  cat "$dir"/*.log 2>/dev/null | grep -E 'http cache .*\.tgz.*\(cache hit\)' | grep -oE 'https?://[^ ]+\.tgz' | sort -u > "$t/hits"
+  fetched=$(wc -l < "$t/fetched" | tr -d ' ')
+  reused=$(comm -13 "$t/fetched" "$t/hits" | wc -l | tr -d ' ')
+  log "npm-cache evidence: network_tarballs=$fetched cache_only_tarballs=$reused"
+  rm -rf "$t"
+}
+
 install_stage() {
   # ai-test 工作区不含 .git，而上游 prepare 脚本 (lefthook install) 需要 git 仓库。
   git init -q &&
-    npm ci --no-audit --no-fund &&
+    { npm_config_logs_dir=${NPM_LOGS_DIR:-/tmp/npm-logs} npm ci --no-audit --no-fund --loglevel=http; npm_ci=$?; npm_cache_evidence; [[ $npm_ci == 0 ]]; } &&
     npm run build:server &&
     npm run build:app-deps &&
     limit_metro_workers

@@ -1,0 +1,69 @@
+--- a/packages/app/e2e/browser/composer-attachments.spec.ts	2026-12-01 08:54:20
++++ b/packages/app/e2e/browser/composer-attachments.spec.ts	2026-12-01 10:30:41
+@@ -1,3 +1,4 @@
++import fs from "node:fs";
+ import path from "node:path";
+ import { expect, test } from "../support/fixtures";
+ import { clickNewChat } from "../support/helpers/launcher";
+@@ -59,6 +60,9 @@
+   buffer: Buffer.from(JSON.stringify({ composer: "drop" })),
+ };
+ 
++// 只读取证（issue #15）：记录焦点与 selection 位置，不记录输入内容；失败时保留 trace。
++test.use({ trace: "retain-on-failure" });
++
+ test.describe("Composer attachments", () => {
+   test("places picked and dropped images in the draft and keeps their thumbnails independent", async ({
+     page,
+@@ -122,6 +126,34 @@
+         };
+       }, MINIMAL_PNG.toString("base64"));
+ 
++      const snapshot = async (label: string) => {
++        const record = await input.evaluate((editor, name) => {
++          const selection = window.getSelection();
++          const offsetOf = (node: Node | null, offset: number) => {
++            if (!node || !editor.contains(node)) return null;
++            const range = document.createRange();
++            range.selectNodeContents(editor);
++            range.setEnd(node, offset);
++            return range.toString().length;
++          };
++          return {
++            label: name,
++            editorFocused: document.activeElement === editor || editor.contains(document.activeElement),
++            rangeCount: selection?.rangeCount ?? 0,
++            isCollapsed: selection?.isCollapsed ?? null,
++            anchorOffset: selection?.anchorOffset ?? null,
++            focusOffset: selection?.focusOffset ?? null,
++            anchorInEditor: selection?.anchorNode ? editor.contains(selection.anchorNode) : null,
++            focusInEditor: selection?.focusNode ? editor.contains(selection.focusNode) : null,
++            anchorTextOffset: selection ? offsetOf(selection.anchorNode, selection.anchorOffset) : null,
++            focusTextOffset: selection ? offsetOf(selection.focusNode, selection.focusOffset) : null,
++            editorTextLength: editor.textContent?.length ?? 0,
++          };
++        }, label);
++        const dir = process.env.AI_TEST_ARTIFACTS ?? path.resolve("test-results");
++        fs.mkdirSync(dir, { recursive: true });
++        fs.appendFileSync(path.join(dir, "selection-diagnostics.jsonl"), JSON.stringify(record) + "\n");
++      };
+       const references = input.getByTestId("composer-inline-image");
+       const previews = page.getByTestId("composer-image-attachment-pill");
+       const pickFromMenu = async () => {
+@@ -140,12 +172,16 @@
+       };
+       await input.press("End");
+       for (let index = 0; index < "three".length; index++) await input.press("ArrowLeft");
++      await snapshot("after-caret-set-before-picker");
+       await pickFromMenu();
+       await opened.promise;
++      await snapshot("picker-open");
+       await input.press("End");
++      await snapshot("picker-open-after-end");
+       picked.resolve(fixturePath);
+       await expect(previews).toHaveCount(1);
+       await expect(references).toHaveText([`test.png · ${MINIMAL_PNG.length} B×`]);
++      await snapshot("after-insert-before-assertion");
+       await expect(input).toHaveText(/^one two test\.png.*three$/);
+ 
+       await input.press("Home");

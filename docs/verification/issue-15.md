@@ -51,3 +51,11 @@ scripts/web-regression.test.sh      # 入口行为测试（本地、离线、可
 - 2 个 skipped 为 `composer-attachments.spec.ts:279`、`:306`（上游用例自身跳过）。
 - 范围说明：`composer-attachments.spec.ts` 此前没有任何记录的运行覆盖（#9 的 17 项 grep 只含另外两个文件），故不能判断此失败是否早于本票；未缩减范围、未修改用例或产品代码。需由 #9/#14 的所有者判断是产品回归、环境相关还是陈旧测试。
 - 结论：#15 的三阶段入口行为已在真实运行中验证（含 6 GiB 通过预检并执行完整 71 项），但**完整套件未通过**，入口如实非零退出。
+
+## 带诊断的单次完整验收（基线 38de215，6GiB/1 slot）
+
+- 输入：#17 原 prepared host 的复制 `/tmp/impl15-diag-host`（原目录未改动；`package-lock.json` SHA-256 仍为 `b2eb25b3cb5cab4f76b4b80a482f5870d6befcd16cbe5a1d0203bdc327a5b9a8`）。唯一差异是 `composer-attachments.spec.ts` 的只读取证：`docs/verification/issue-15-diagnostics.patch`（SHA-256 `4e2ad3e9a2d74a7cdab4b1f2a43956b175c4bba34f52eeffc4ae405b9b6bc697`）。它在 `:63` 用例设光标后/打开选图器前、选图器打开、选图器内按 End 后、插图后断言前各记录一次焦点与 selection 偏移（不记录输入内容），写入 `$AI_TEST_ARTIFACTS/selection-diagnostics.jsonl`，并 `test.use({ trace: "retain-on-failure" })`（容器 `CI` 已设，配置默认只在首次重试保留 trace）。不改交互、等待、范围与断言。
+- 复现：`cp -R <prepared host> /tmp/impl15-diag-host && (cd /tmp/impl15-diag-host && patch -p1 < <repo>/docs/verification/issue-15-diagnostics.patch)`，再 `PATH=/tmp/pp14-validation.c5MctJNa:$PATH scripts/web-regression.sh /tmp/impl15-diag-host`（补丁以 a/b 为前缀的 unified diff 作用于 `packages/app/e2e/browser/composer-attachments.spec.ts`，需 `patch -p1`）。无 npm 缓存，1 worker，0 retries，仅运行一次。
+- run **`20261201-103050-7826fa`**：**PASS，退出 0**。三阶段日志 install ok / preflight ok / suite ok、「完整套件通过」；`Running 71 tests using 1 worker`，**69 passed、2 skipped（`composer-attachments` 的两个上游跳过），0 failed**，9.1 分钟；`summary.json` status=PASS、exit_code=0；`memory.peak=6442467328`，oom/oom_kill=0；产物含 `selection-diagnostics.jsonl`、`memory-*`、`process-memory.log`（1323 行）、`test-results/`（PASS 不产生 trace）。
+- 诊断（`issue-15-selection-diagnostics.jsonl`，PASS 也留存）：设光标后 anchor/focus 偏移均为 8（文本长 13，对应「one two 」后、`three` 前，焦点在编辑器）；选图器打开时焦点离开编辑器（selection 不在编辑器内）；选图器内按 End 后偏移 13；插图后焦点在编辑器，selection 偏移 29（编辑器文本长 29，位于末尾），用例断言通过。
+- **不能据此宣称原失败已修复**：此前 run `20261201-085422-df14ff` 在同一用例上失败（引用出现在文首），本次在加入只读取证、相同源码与默认配置下通过，两次间无产品修改。未证明原因；可能是时序相关的不稳定，也可能受取证的额外 `evaluate` 调用影响。本次没有保留失败现场，故诊断无法解释那次文首插入。未再重跑，原失败仍无定论。

@@ -45,3 +45,8 @@ tar -C "$plugin" --exclude=node_modules --exclude=.git -cf - . |
 
 # Web e2e specs owned by this repository run with the host's own browser suite.
 cp "$repo"/tests/web/*.spec.ts "$checkout/packages/app/e2e/browser/"
+
+# Test-only provider plugin that records the prompt parts it receives (#23); not shipped.
+mkdir "$checkout/prompt-recorder-provider-plugin"
+tar -C "$repo/tests/web-fixtures/prompt-recorder-provider" --exclude=node_modules -cf - . |
+  tar -C "$checkout/prompt-recorder-provider-plugin" -xf -

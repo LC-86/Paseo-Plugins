@@ -1,6 +1,11 @@
 // Composer Enhancement passage comments (#23): a mixed text/image/skill/agent draft that gets a
 // passage comment, survives reopening, a definite failed send, and a manual retry.
-// prepare-host.sh copies this file into packages/app/e2e/browser/.
+// prepare-host.sh copies this file into packages/app/e2e/browser/ and the recorder provider fixture
+// next to the plugin. The fixture is a test-only provider plugin (published plugin API) that records
+// the exact prompt parts the provider boundary receives; it does not touch the host.
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
@@ -8,21 +13,19 @@ import { seedAgentProfiles } from "../support/helpers/agent-profiles";
 import { gateNextAgentMessage } from "../support/helpers/agent-message-gate";
 import { composerLocator, expectComposerVisible, openAttachmentMenu } from "../support/helpers/composer";
 import { installLocalDesktopHost } from "../support/helpers/local-desktop-host";
-import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import { openAgentRoute } from "../support/helpers/mock-agent";
+import { seedWorkspace } from "../support/helpers/seed-client";
 import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
 import { createAgentTabFromMenu, selectWorkspaceTab } from "../support/helpers/workspace-tabs";
 
 const PLUGIN_ID = "composer-enhancement";
-const IMAGE_BASE64 =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X1r0AAAAASUVORK5CYII=";
+// Two distinguishable 1x1 PNGs: before.png is red, after.png is blue.
+const RED = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+const BLUE =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC";
+const sha = (base64: string) => createHash("sha256").update(Buffer.from(base64, "base64")).digest("hex");
+const PROMPT_LOG = path.join(tmpdir(), "t23-prompts.jsonl");
 const ITEM = "发送失败时保留草稿";
-const REPLY = [
-  "Draft handling works like this:",
-  "",
-  "- Save the draft before sending",
-  `- ${ITEM}`,
-  "- Clear the draft after a successful send",
-].join("\n");
 const COMMENT = "关闭应用后还在吗？";
 const BEFORE = "前文。";
 const AFTER = "后文。";
@@ -33,7 +36,7 @@ interface Scenario {
   page: Page;
   input: Locator;
   gate: Awaited<ReturnType<typeof gateNextAgentMessage>>;
-  agent: Awaited<ReturnType<typeof seedMockAgentWorkspace>>;
+  agent: { agentId: string; workspaceId: string; cwd: string; client: Awaited<ReturnType<typeof seedWorkspace>>["client"] };
   route: string;
   profileId: string;
 }
@@ -59,8 +62,8 @@ async function referenceOrder(root: Locator, sent: boolean): Promise<string[]> {
         node.getAttribute("data-profile-id") ??
         (node.hasAttribute("data-inline-skill") ||
         node.getAttribute("data-testid") === "sent-inline-skill"
-          ? `skill:${node.textContent}`
-          : `image:${(node.textContent ?? "").split(" · ")[0]}`),
+          ? `skill:${(node.textContent ?? "").replace(/\s+/g, "")}`
+          : `image:${/[\w.-]+\.png/.exec(node.textContent ?? "")?.[0] ?? node.textContent}`),
     ),
   );
 }
@@ -101,12 +104,30 @@ async function timelineUserTexts(scenario: Scenario): Promise<string[]> {
     .map((item) => (item as { text: string }).text);
 }
 
+interface RecordedPrompt {
+  parts: Array<{ type: string; text?: string; mimeType?: string; bytes?: number; sha256?: string }>;
+}
+
+/** Every prompt the recorder provider was actually given, oldest first. */
+function recordedPrompts(): RecordedPrompt[] {
+  if (!existsSync(PROMPT_LOG)) return [];
+  return readFileSync(PROMPT_LOG, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as RecordedPrompt);
+}
+
+const promptText = (prompt: RecordedPrompt) =>
+  prompt.parts.flatMap((part) => (part.type === "text" ? [part.text ?? ""] : [])).join("\n");
+const promptImages = (prompt: RecordedPrompt) =>
+  prompt.parts.filter((part) => part.type === "image").map((part) => part.sha256);
+
 async function setUp(page: Page): Promise<{ scenario: Scenario; cleanup: () => Promise<void> }> {
   await page.setViewportSize({ width: 1100, height: 900 });
   const pluginPath = path.resolve(__dirname, "../../../../composer-enhancement-plugin");
   await installLocalDesktopHost(page, pluginPath, "darwin");
   // Native attachment storage is the test boundary. It lives in localStorage so a reload keeps it.
-  await page.addInitScript((fixture) => {
+  await page.addInitScript((fixtures) => {
     const desktop = window.paseoDesktop;
     const invoke = desktop?.invoke;
     if (!desktop || !invoke) throw new Error("Desktop bridge is unavailable");
@@ -123,7 +144,12 @@ async function setUp(page: Page): Promise<{ scenario: Scenario; cleanup: () => P
     };
     desktop.invoke = async (command, args = {}) => {
       if (command === "copy_attachment_file" || command === "write_attachment_base64") {
-        const base64 = command === "copy_attachment_file" ? fixture : String(args.base64);
+        const base64 =
+          command === "copy_attachment_file"
+            ? String(args.sourcePath).includes("before")
+              ? fixtures.red
+              : fixtures.blue
+            : String(args.base64);
         const stored = `/fixture/attachments/${String(args.attachmentId)}`;
         save({ ...files(), [stored]: base64 });
         return { path: stored, byteSize: atob(base64).length };
@@ -139,7 +165,7 @@ async function setUp(page: Page): Promise<{ scenario: Scenario; cleanup: () => P
       if (command === "garbage_collect_attachment_files") return 0;
       return invoke(command, args);
     };
-  }, IMAGE_BASE64);
+  }, { red: RED, blue: BLUE });
   const gate = await gateNextAgentMessage(page, [
     { name: "review", description: "Review", argumentHint: "", kind: "skill" },
     { name: "summarize", description: "Summarize", argumentHint: "", kind: "skill" },
@@ -152,19 +178,34 @@ async function setUp(page: Page): Promise<{ scenario: Scenario; cleanup: () => P
   const previous = await client.getDaemonConfig();
   await client.patchDaemonConfig({ pluginsEnabled: true });
   await client.installDirectoryPlugin(pluginPath);
-  const agent = await seedMockAgentWorkspace({
-    repoPrefix: "passage-draft-retry-",
+  // Test-only provider that records what it is actually given, at the provider boundary.
+  await client.installDirectoryPlugin(
+    path.resolve(__dirname, "../../../../prompt-recorder-provider-plugin"),
+  );
+  rmSync(PROMPT_LOG, { force: true });
+  const workspace = await seedWorkspace({ repoPrefix: "passage-draft-retry-" });
+  const created = await workspace.client.createAgent({
+    provider: "t23-recorder",
+    cwd: workspace.repoPath,
+    workspaceId: workspace.workspaceId,
     title: "Passage draft retry",
-    model: "ten-second-stream",
-    featureValues: { mockStreamingAssistantResponse: REPLY, mockStreamingAssistantIntervalMs: 50 },
+    modeId: "build",
+    model: "example-1",
   });
+  const agent = {
+    agentId: created.id,
+    workspaceId: workspace.workspaceId,
+    cwd: workspace.repoPath,
+    client: workspace.client,
+  };
   const cleanup = async () => {
     await client.removePlugin(PLUGIN_ID).catch(() => undefined);
+    await client.removePlugin("t23-prompt-recorder").catch(() => undefined);
     await client
       .patchDaemonConfig({ pluginsEnabled: previous.config.pluginsEnabled ?? false })
       .catch(() => undefined);
     await client.close().catch(() => undefined);
-    await agent.cleanup();
+    await workspace.cleanup();
     await profiles.restore();
   };
   try {
@@ -289,8 +330,8 @@ test("keeps a mixed draft with a passage comment through reopen, a failed send a
     const first = await gate.waitForRequest();
     expect(first.attachments).toEqual([]);
     expect(first.images).toEqual([
-      { data: IMAGE_BASE64, mimeType: "image/png" },
-      { data: IMAGE_BASE64, mimeType: "image/png" },
+      { data: RED, mimeType: "image/png" },
+      { data: BLUE, mimeType: "image/png" },
     ]);
     const wireText = String(first.text);
     expect(wireText.split("<passage-comment>")).toHaveLength(2);
@@ -309,6 +350,8 @@ test("keeps a mixed draft with a passage comment through reopen, a failed send a
     await page.waitForTimeout(3_000);
     expect(gate.requestCount()).toBe(1);
     expect(await timelineUserTexts(scenario)).toEqual(["Explain draft handling."]);
+    // The provider was never given the failed message.
+    expect(recordedPrompts().map(promptText)).toEqual(["Explain draft handling."]);
     await expect(page.getByTestId("passage-message")).toHaveCount(0);
     await expect(page.getByTestId("user-message").filter({ hasText: COMMENT })).toHaveCount(0);
     expect(await snapshot(scenario)).toEqual(saved);
@@ -333,6 +376,18 @@ test("keeps a mixed draft with a passage comment through reopen, a failed send a
     expect(gate.requestCount()).toBe(2);
     expect(await timelineUserTexts(scenario)).toEqual(["Explain draft handling.", wireText]);
 
+    // The provider boundary: exactly one admission of the message, the same text, and the two
+    // distinguishable images in draft order with their exact bytes.
+    await expect.poll(() => recordedPrompts().length).toBe(2);
+    const prompts = recordedPrompts();
+    expect(promptText(prompts[1])).toBe(wireText);
+    expect(promptImages(prompts[1])).toEqual([sha(RED), sha(BLUE)]);
+    expect(prompts[1].parts.filter((part) => part.type === "image")).toEqual([
+      { type: "image", mimeType: "image/png", bytes: Buffer.from(RED, "base64").length, sha256: sha(RED) },
+      { type: "image", mimeType: "image/png", bytes: Buffer.from(BLUE, "base64").length, sha256: sha(BLUE) },
+    ]);
+    expect(prompts[1].parts.map((part) => part.type).filter((t) => t !== "image")).toEqual(["text"]);
+
     // One message with one card.
     const sent = page.getByTestId("passage-message");
     await expect(sent).toHaveCount(1, { timeout: 30_000 });
@@ -343,6 +398,18 @@ test("keeps a mixed draft with a passage comment through reopen, a failed send a
     await expect(sent.getByTestId("passage-comment-quote")).toHaveText(ITEM);
     await expect.poll(async () => (await snapshot(scenario)).previews).toBe(0);
     await attachShot(page, "sent-card");
+
+    // KNOWN GAP (AC4): the card row replaces the host's own message row, and the transformer is
+    // only given the text, so the original images and the agent/skill references are not shown.
+    // These assertions record that; they fail, and must be updated, once the gap is closed.
+    expect(await referenceOrder(sent, true)).toEqual([]);
+    await expect(sent.getByTestId("sent-inline-image")).toHaveCount(0);
+    await expect(page.getByTestId("user-message").filter({ hasText: COMMENT })).toHaveCount(0);
+    test.info().annotations.push({
+      type: "known-gap",
+      description:
+        "AC4: card replaces the host user-message row; original images and inline references are not shown (see docs/verification/issue-23.md)",
+    });
 
     await page.reload({ waitUntil: "domcontentloaded" });
     const reloaded = page.getByTestId("passage-message");
@@ -357,30 +424,30 @@ test("keeps a mixed draft with a passage comment through reopen, a failed send a
   }
 });
 
-// The same message must still show the original images and the agent and skill references.
-// The user_message transformer replaces the whole row with a plugin item, and the published
-// transformer contract exposes only the text, so this is a known gap, not a pass.
-test.fail("shows the original images and inline references next to the card", async ({
+// Control: the same draft without a comment, through the same failure-free send, is shown by the
+// host's own message row with every reference in draft order and both images. This is what the
+// card row cannot reproduce today; the transformer input (text, ids) does not tell the two apart.
+test("host row control: the same mixed draft without a comment keeps images and references", async ({
   page,
 }) => {
   test.setTimeout(240_000);
   const { scenario, cleanup } = await setUp(page);
-  const { gate, profileId } = scenario;
+  const { gate, profileId, input } = scenario;
   try {
     await buildDraft(scenario);
-    const editor = await openQuote(page);
-    await editor.getByRole("textbox", { name: "Comment" }).fill(COMMENT);
-    await editor.getByRole("button", { name: "Save to draft" }).click();
-    await scenario.input.focus();
-    await scenario.input.press("Enter");
-    await gate.waitForRequest();
+    await input.focus();
+    await input.press("Enter");
+    const request = await gate.waitForRequest();
+    expect(String(request.text)).not.toContain("<passage-comment>");
     gate.accept(0);
-    const sent = page.getByTestId("passage-message");
+    const sent = page.getByTestId("user-message").filter({ hasText: BEFORE });
     await expect(sent).toHaveCount(1, { timeout: 30_000 });
-    await expect(sent.getByTestId("passage-comment-card")).toHaveCount(1);
-    await attachShot(page, "sent-message-fidelity");
+    await expect(page.getByTestId("passage-message")).toHaveCount(0);
     expect(await referenceOrder(sent, true)).toEqual(expectedOrder(profileId));
     await expect(sent.getByTestId("sent-inline-image")).toHaveCount(2);
+    await attachShot(page, "host-row-control");
+    await expect.poll(() => recordedPrompts().length).toBe(2);
+    expect(promptImages(recordedPrompts()[1])).toEqual([sha(RED), sha(BLUE)]);
   } finally {
     await cleanup();
   }

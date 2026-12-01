@@ -1,0 +1,71 @@
+{
+  "run_id": "20261201-122438-fa11c5",
+  "agent": "unknown",
+  "type": "web",
+  "status": "FAIL",
+  "started_at": "2026-12-01T12:24:38+0800",
+  "run_dir": "/Users/cuilei/.local/state/ai-test/runs/20261201-122438-fa11c5",
+  "cleanup": [
+    {
+      "backend": "docker",
+      "containers_removed": 1,
+      "networks_removed": 1,
+      "leftover": 0,
+      "workspace_removed": true,
+      "errors": []
+    }
+  ],
+  "command": "echo IyEvdXNyL2Jpbi9lbnYgYmFzaAojIOWcqCBhaS10ZXN0IERvY2tlciDlrrnlmajlhoXmjInjgIzkvp3otZblronoo4Ug4oaSIOa1j+iniOWZqOmihOajgCDihpIg55So5L6L5omn6KGM44CN6L+Q6KGM77yM5bel5L2c55uu5b2V5Li66KKr5rWL5rqQ56CB5qC544CCCiMg6Zi25q615ZG95Luk5piv5q2j5byP5YWl5Y+j55qE5LiA6YOo5YiG77yM5LiN5o6l5Y+X546v5aKD5Y+Y6YeP5pu/5o2i44CCCnNldCAtdW8gcGlwZWZhaWwKCmxvZygpIHsgZWNobyAiW3dlYi1yZWdyZXNzaW9uXSAkKiI7IH0KCmV4cG9ydF9hcnRpZmFjdHMoKSB7CiAgbG9jYWwgZGVzdD0ke0FJX1RFU1RfQVJUSUZBQ1RTOi19CiAgW1sgLW4gJGRlc3QgXV0gfHwgcmV0dXJuIDAKICBjcCAtUiBwYWNrYWdlcy9hcHAvdGVzdC1yZXN1bHRzICIkZGVzdC8iIDI+L2Rldi9udWxsIHx8IHRydWUKICBjYXQgL3N5cy9mcy9jZ3JvdXAvbWVtb3J5LnBlYWsgPiAiJGRlc3QvbWVtb3J5LXBlYWsudHh0IiAyPi9kZXYvbnVsbCB8fCB0cnVlCiAgY2F0IC9zeXMvZnMvY2dyb3VwL21lbW9yeS5ldmVudHMgPiAiJGRlc3QvbWVtb3J5LWV2ZW50cy50eHQiIDI+L2Rldi9udWxsIHx8IHRydWUKfQp0cmFwIGV4cG9ydF9hcnRpZmFjdHMgRVhJVAoKIyDmr48gMTAg56eS6K6w5b2V6L+b56iL5YaF5a2Y5LiOIGNncm91cCDnlKjph4/vvIxPT03vvIhleGl0IDEzN++8ieaXtuWPr+WumuS9jeWNoOeUqOiAheOAggpzYW1wbGVfbWVtb3J5KCkgewogIGxvY2FsIGRlc3Q9JHtBSV9URVNUX0FSVElGQUNUUzotfQogIFtbIC1uICRkZXN0IF1dIHx8IHJldHVybiAwCiAgd2hpbGUgc2xlZXAgMTA7IGRvCiAgICB7CiAgICAgIGVjaG8gIj09ICQoZGF0ZSArJVQpIGNncm91cD0kKGNhdCAvc3lzL2ZzL2Nncm91cC9tZW1vcnkuY3VycmVudCAyPi9kZXYvbnVsbCkgYW5vbj0kKGF3ayAnL15hbm9uIC97cHJpbnQgJDJ9JyAvc3lzL2ZzL2Nncm91cC9tZW1vcnkuc3RhdCAyPi9kZXYvbnVsbCkiCiAgICAgIHBzIC1lbyBwaWQscnNzLGFyZ3MgLS1zb3J0PS1yc3MgMj4vZGV2L251bGwgfCBoZWFkIC04IHwgY3V0IC1jMS0xNjAKICAgIH0gPj4gIiRkZXN0L3Byb2Nlc3MtbWVtb3J5LmxvZyIKICBkb25lCn0Kc2FtcGxlX21lbW9yeSAmCnNhbXBsZXI9JCEKdHJhcCAna2lsbCAkc2FtcGxlciAyPi9kZXYvbnVsbDsgZXhwb3J0X2FydGlmYWN0cycgRVhJVAoKIyDku6UgbnBtIOaXpeW/l+aMiSB0YXJiYWxsIFVSTCDljLrliIbvvJrnu4/nvZHnu5zkuIvovb3vvIhmZXRjaCBHRVTvvInkuI7ku4XnlLHnvJPlrZjmj5DkvpvvvIjlj6rmnIkgY2FjaGUgaGl044CB5pegIGZldGNo77yJ44CCCiMg5Y+q6L6T5Ye65Liq5pWw77yM5LiN5ZCr6ICX5pe244CC5Ya35ZCv5Yqo5pe25Yia5YaZ5YWl57yT5a2Y55qE5YyF5Lya5Zyo5ZCM5qyh5a6J6KOF5YaF5YaN6KKr6K+75Yiw77yM5Zug5q2k5LiN6IO95oqKIGhpdCDooYznm7TmjqXlvZPkvZzlpI3nlKjjgIIKbnBtX2NhY2hlX2V2aWRlbmNlKCkgewogIGxvY2FsIGRpcj0ke05QTV9MT0dTX0RJUjotL3RtcC9ucG0tbG9nc30gdCBmZXRjaGVkIGhpdHMgcmV1c2VkCiAgdD0kKG1rdGVtcCAtZCkKICBjYXQgIiRkaXIiLyoubG9nIDI+L2Rldi9udWxsIHwgZ3JlcCAtRSAnaHR0cCBmZXRjaCBHRVQgLipcLnRneicgfCBncmVwIC1vRSAnaHR0cHM/Oi8vW14gXStcLnRneicgfCBzb3J0IC11ID4gIiR0L2ZldGNoZWQiCiAgY2F0ICIkZGlyIi8qLmxvZyAyPi9kZXYvbnVsbCB8IGdyZXAgLUUgJ2h0dHAgY2FjaGUgLipcLnRnei4qXChjYWNoZSBoaXRcKScgfCBncmVwIC1vRSAnaHR0cHM/Oi8vW14gXStcLnRneicgfCBzb3J0IC11ID4gIiR0L2hpdHMiCiAgZmV0Y2hlZD0kKHdjIC1sIDwgIiR0L2ZldGNoZWQiIHwgdHIgLWQgJyAnKQogIHJldXNlZD0kKGNvbW0gLTEzICIkdC9mZXRjaGVkIiAiJHQvaGl0cyIgfCB3YyAtbCB8IHRyIC1kICcgJykKICBsb2cgIm5wbS1jYWNoZSBldmlkZW5jZTogbmV0d29ya190YXJiYWxscz0kZmV0Y2hlZCBjYWNoZV9vbmx5X3RhcmJhbGxzPSRyZXVzZWQiCiAgcm0gLXJmICIkdCIKfQoKaW5zdGFsbF9zdGFnZSgpIHsKICAjIGFpLXRlc3Qg5bel5L2c5Yy65LiN5ZCrIC5naXTvvIzogIzkuIrmuLggcHJlcGFyZSDohJrmnKwgKGxlZnRob29rIGluc3RhbGwpIOmcgOimgSBnaXQg5LuT5bqT44CCCiAgZ2l0IGluaXQgLXEgJiYKICAgIHsgbnBtX2NvbmZpZ19sb2dzX2Rpcj0ke05QTV9MT0dTX0RJUjotL3RtcC9ucG0tbG9nc30gbnBtIGNpIC0tbm8tYXVkaXQgLS1uby1mdW5kIC0tbG9nbGV2ZWw9aHR0cDsgbnBtX2NpPSQ/OyBucG1fY2FjaGVfZXZpZGVuY2U7IFtbICRucG1fY2kgPT0gMCBdXTsgfSAmJgogICAgbnBtIHJ1biBidWlsZDpzZXJ2ZXIgJiYKICAgIG5wbSBydW4gYnVpbGQ6YXBwLWRlcHMgJiYKICAgIGxpbWl0X21ldHJvX3dvcmtlcnMKfQoKIyDpu5jorqQgM2cg5a655Zmo6aKE566X5LiL77yMTWV0cm8g5oyJ5a6/5Li75qC45pWw77yIMTbvvInlkK/liqjovazmjaLov5vnqIvvvIzpooTng63lkI7luLjpqbvlubbkuI4gZGFlbW9u44CBCiMg5rWP6KeI5Zmo5LiA5ZCM6Kem5Y+RIGNncm91cCBPT03vvIhydW4gMjAyNjEyMDEtMDEwMzE2LTAwYzE3OO+8jGV4aXQgMTM377yJ44CC5Y+q5Zyo5LiA5qyh5oCn5bel5L2c5Yy6CiMg5Ymv5pys5Lit5oqKIE1ldHJvIOmZkOS4uiAxIOS4qiB3b3JrZXLvvIzkuI3mlLnlj5jooqvmtYvkuqflk4Hku6PnoIHkuI7lhbHkuqvpooTnrpfjgIIKbGltaXRfbWV0cm9fd29ya2VycygpIHsKICBsb2NhbCBjZmc9cGFja2FnZXMvYXBwL21ldHJvLmNvbmZpZy5janMKICBub2RlIC1lICcKICAgIGNvbnN0IGZzID0gcmVxdWlyZSgiZnMiKTsKICAgIGNvbnN0IGZpbGUgPSBwcm9jZXNzLmFyZ3ZbMV07CiAgICBjb25zdCB0ZXh0ID0gZnMucmVhZEZpbGVTeW5jKGZpbGUsICJ1dGY4Iik7CiAgICBjb25zdCBuZXh0ID0gdGV4dC5yZXBsYWNlKC9ebW9kdWxlXC5leHBvcnRzID0gY29uZmlnOyQvbSwgImNvbmZpZy5tYXhXb3JrZXJzID0gMTtcbm1vZHVsZS5leHBvcnRzID0gY29uZmlnOyIpOwogICAgaWYgKG5leHQgPT09IHRleHQpIHByb2Nlc3MuZXhpdCgxKTsKICAgIGZzLndyaXRlRmlsZVN5bmMoZmlsZSwgbmV4dCk7CiAgJyAiJGNmZyIKfQoKcHJlZmxpZ2h0X3N0YWdlKCkgewogIGNkIHBhY2thZ2VzL2FwcCB8fCByZXR1cm4gMQogIGxvZyAicGxheXdyaWdodCAkKG5weCAtLW5vLWluc3RhbGwgcGxheXdyaWdodCAtLXZlcnNpb24pIgogIG5weCAtLW5vLWluc3RhbGwgcGxheXdyaWdodCBpbnN0YWxsIGNocm9taXVtIHx8IHJldHVybiAxCiAgIyDlrp7pmYXlkK/liqjlubbliqDovb3pobXpnaLvvIzkuI3ku6XniYjmnKzlrZfnrKbkuLLmiJbmlofku7blrZjlnKjku6Pmm7/jgIIKICBub2RlIC1lICcKICAgIGNvbnN0IHsgY2hyb21pdW0gfSA9IHJlcXVpcmUoInBsYXl3cmlnaHQiKTsKICAgIChhc3luYyAoKSA9PiB7CiAgICAgIGNvbnN0IGJyb3dzZXIgPSBhd2FpdCBjaHJvbWl1bS5sYXVuY2goKTsKICAgICAgY29uc3QgcGFnZSA9IGF3YWl0IGJyb3dzZXIubmV3UGFnZSgpOwogICAgICBhd2FpdCBwYWdlLmdvdG8oImRhdGE6dGV4dC9odG1sLDx0aXRsZT5wcmVmbGlnaHQ8L3RpdGxlPiIpOwogICAgICBjb25zdCB0aXRsZSA9IGF3YWl0IHBhZ2UudGl0bGUoKTsKICAgICAgY29uc29sZS5sb2coImNocm9taXVtICIgKyBicm93c2VyLnZlcnNpb24oKSArICIgbGF1bmNoZWQsIHRpdGxlPSIgKyB0aXRsZSk7CiAgICAgIGF3YWl0IGJyb3dzZXIuY2xvc2UoKTsKICAgICAgaWYgKHRpdGxlICE9PSAicHJlZmxpZ2h0IikgcHJvY2Vzcy5leGl0KDEpOwogICAgfSkoKS5jYXRjaCgoZSkgPT4geyBjb25zb2xlLmVycm9yKGUpOyBwcm9jZXNzLmV4aXQoMSk7IH0pOwogICcKfQoKIyBQbGF5d3JpZ2h0IOS9jee9ruWPguaVsOaYr+WvueaWh+S7tui3r+W+hOeahOato+WIme+8iOS4jeaYryBzaGVsbCBnbG9i77yJ44CCCnN1aXRlX3N0YWdlKCkgewogIG5wbSBydW4gdGVzdDplMmUgLS13b3Jrc3BhY2U9QGdldHBhc2VvL2FwcCAtLSAtLXdvcmtlcnM9MSAtLXJldHJpZXM9MCBcCiAgICAnZTJlL2Jyb3dzZXIvKGFnZW50LW1lc3NhZ2Utc3VibWlzc2lvbnxjb21wb3Nlci1hdHRhY2htZW50c3xjb21wb3Nlci1hdXRvY29tcGxldGUpXC5zcGVjXC50cyQnCn0KCmxvZyAic3RhZ2U9aW5zdGFsbCBzdGFydCAobnBtIGNpLCBidWlsZDpzZXJ2ZXIsIGJ1aWxkOmFwcC1kZXBzKSIKaWYgISAoaW5zdGFsbF9zdGFnZSk7IHRoZW4KICBsb2cgInN0YWdlPWluc3RhbGwgRkFJTEVEIgogIGxvZyAi5L6d6LWW5a6J6KOF5aSx6LSl77yM5pyq5omn6KGM5rWP6KeI5Zmo6aKE5qOA5LiO55So5L6LIgogIGV4aXQgMQpmaQpsb2cgInN0YWdlPWluc3RhbGwgb2siCgpsb2cgInN0YWdlPXByZWZsaWdodCBzdGFydCAo5a6J6KOF5bm25ZCv5Yqo6ZSB5a6aIFBsYXl3cmlnaHQg6YWN5aWXIENocm9taXVtKSIKaWYgISAocHJlZmxpZ2h0X3N0YWdlKTsgdGhlbgogIGxvZyAic3RhZ2U9cHJlZmxpZ2h0IEZBSUxFRCIKICBsb2cgIumihOajgOWksei0pe+8jOacquaJp+ihjOeUqOS+iyIKICBleGl0IDEKZmkKbG9nICJzdGFnZT1wcmVmbGlnaHQgb2siCgpsb2cgInN0YWdlPXN1aXRlIHN0YXJ0ICjnlKjkvovmiafooYwsIDEgd29ya2VyLCAwIHJldHJpZXMpIgpzdWl0ZV9zdGFnZQpjb2RlPSQ/CmlmIFtbICRjb2RlICE9IDAgXV07IHRoZW4KICBsb2cgInN0YWdlPXN1aXRlIEZBSUxFRCBleGl0PSRjb2RlIgogIGxvZyAi55So5L6L5omn6KGM5aSx6LSl77yI6aKE5qOA5bey6YCa6L+H77yJIgogIGV4aXQgIiRjb2RlIgpmaQpsb2cgInN0YWdlPXN1aXRlIG9rIgpsb2cgIuWujOaVtOWll+S7tumAmui/hyIK | base64 -d > /tmp/web-regression-stages.sh && bash /tmp/web-regression-stages.sh",
+  "project": "/var/folders/lb/r7pwx_v1169cry49nqby7pb40000gn/T/p3-launchfail.s2AyqU",
+  "timeout_s": 3000,
+  "git_sha": null,
+  "git_branch": null,
+  "git_dirty": null,
+  "git_changed_files": null,
+  "backend": "docker",
+  "route_reasons": [
+    "调用方指定 --type web"
+  ],
+  "locks": [
+    {
+      "name": "docker",
+      "waited_s": 0.0,
+      "acquired_at": "2026-12-01T12:24:38+0800",
+      "acquired_ts": 1796099078.135338,
+      "recovered_stale_lock": false,
+      "released_ts": 1796099240.561614
+    }
+  ],
+  "image": "mcr.microsoft.com/playwright:v1.64.0-noble",
+  "services": [],
+  "npm_cache": {
+    "enabled": true,
+    "dir": "/Users/cuilei/.local/state/ai-test/npm-cache/9fd0187ca42dbb99e0ed14a1394a7497/_cacache",
+    "before": {
+      "files": 0,
+      "bytes": 0,
+      "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "after": {
+      "files": 2,
+      "bytes": 3053628,
+      "digest": "01e956b3148fe1bf0c44077ddafe71fb18b7a768c65c8a66ba599e57d38cc979"
+    }
+  },
+  "host_isolation": {
+    "front_app_before": "Paseo",
+    "front_app_after": "Paseo",
+    "new_gui_apps_on_host": [],
+    "test_browser_window_on_host": false,
+    "note": "ai-test 自身不在主 Mac 启动任何 GUI 进程；front_app 变化可能来自用户本人操作"
+  },
+  "exit_code": 1,
+  "reason": "测试命令退出码 1",
+  "finished_at": "2026-12-01T12:27:20+0800",
+  "termination_requested": false,
+  "artifacts": [
+    "artifacts/memory-events.txt",
+    "artifacts/memory-peak.txt",
+    "artifacts/process-memory.log"
+  ]
+}

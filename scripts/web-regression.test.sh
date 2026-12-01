@@ -46,11 +46,14 @@ JS
 
 run() { # run <name> ; uses $tmp/<name> fixture
   local d=$tmp/$1
-  (cd "$d" && FX_LOG=$d/fx.log AI_TEST_ARTIFACTS=$d/artifacts bash "$stages" > "$d/out.log" 2>&1; echo $? > "$d/code")
+  (cd "$d" && NPM_LOGS_DIR=$d/npm-logs FX_LOG=$d/fx.log AI_TEST_ARTIFACTS=$d/artifacts bash "$stages" > "$d/out.log" 2>&1; echo $? > "$d/code")
 }
 
 # 1. 成功路径：三阶段顺序、构建顺序、正式参数
-make_fixture "$tmp/ok" ok ok ok; mkdir "$tmp/ok/artifacts"; run ok
+make_fixture "$tmp/ok" ok ok ok; mkdir -p "$tmp/ok/artifacts" "$tmp/ok/npm-logs"
+# 冷跑：下载后同次安装又读取该包，不算跨运行复用。
+printf '%s\n' 'npm http fetch GET 200 https://registry.example/a.tgz 7ms (cache miss)' 'npm http cache a@https://registry.example/a.tgz 0ms (cache hit)' > "$tmp/ok/npm-logs/sample.log"
+run ok
 check "success exits 0" '[[ $(cat $tmp/ok/code) == 0 ]]'
 check "stages in order" 'grep -o "stage=[a-z]* start" $tmp/ok/out.log | tr "\n" " " | grep -q "stage=install start stage=preflight start stage=suite start"'
 check "build:server then build:app-deps" '[[ $(grep -E "^build" $tmp/ok/fx.log | tr "\n" " ") == "build:server build:app-deps " ]]'
@@ -82,7 +85,10 @@ check "install failure non-zero" '[[ $(cat $tmp/ins/code) != 0 ]]'
 check "install stops before preflight" '! grep -q "stage=preflight" $tmp/ins/out.log && ! grep -qs suite-started $tmp/ins/fx.log'
 
 # 4. 业务失败
-make_fixture "$tmp/biz" ok ok bad; mkdir "$tmp/biz/artifacts"; run biz
+make_fixture "$tmp/biz" ok ok bad; mkdir -p "$tmp/biz/artifacts" "$tmp/biz/npm-logs"
+# 暖跑：同一个 URL 被读取两次，仍然只算一个包。
+printf '%s\n' 'npm http cache a@https://registry.example/a.tgz 0ms (cache hit)' 'npm http cache a@https://registry.example/a.tgz 1ms (cache hit)' > "$tmp/biz/npm-logs/sample.log"
+run biz
 check "suite failure non-zero" '[[ $(cat $tmp/biz/code) != 0 ]]'
 check "suite failure located at suite" 'grep -q "stage=suite FAILED" $tmp/biz/out.log && ! grep -q "预检失败" $tmp/biz/out.log && ! grep -q "完整套件通过" $tmp/biz/out.log'
 check "artifacts exported on failure" '[[ -f $tmp/biz/artifacts/test-results/trace.txt ]]'
@@ -103,7 +109,8 @@ check "entry passes no cache path" '! grep -Eq "npm_config_cache|npm-cache/|-v" 
 
 # 8. 安装阶段仍执行 npm ci，并输出可核对的缓存命中/未命中计数（不含耗时）
 check "install runs npm ci with log dir" 'grep -q "npm ci" "$stages"'
-check "npm cache evidence line (counts)" 'grep -Eq "npm-cache evidence: network_tarballs=[0-9]+ cache_only_tarballs=[0-9]+" $tmp/ok/out.log'
+check "cold fetch plus hit is one network tarball" 'grep -Fxq "[web-regression] npm-cache evidence: network_tarballs=1 cache_only_tarballs=0" "$tmp/ok/out.log"'
+check "repeated warm hits are one cache-only tarball" 'grep -Fxq "[web-regression] npm-cache evidence: network_tarballs=0 cache_only_tarballs=1" "$tmp/biz/out.log"'
 check "npm cache evidence has no timing" '! grep -E "npm-cache evidence" $tmp/ok/out.log | grep -Eq "[0-9]ms"'
 
 exit $fail

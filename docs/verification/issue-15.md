@@ -38,3 +38,16 @@ scripts/web-regression.test.sh      # 入口行为测试（本地、离线、可
 | `20261201-020528-c71075` | 仅套件阶段 1536MiB 堆：Metro 自身 `heap out of memory`，exit 1；Metro 打包 6078 模块本身需 >1.5 GiB 堆 |
 
 **结论：默认 3g 下真实 71 项套件未跑通，是有证据的资源阻塞，不是套件失败。** 瓶颈是 Metro 预热/打包（单进程约 2.5 GB RSS）加 daemon、浏览器同处一个 3g cgroup；Metro 1 worker 与堆上限两种项目级办法均无效。尚未尝试且不改预算的方向：改变被测 Paseo 的 Metro/e2e 启动方式（如预先导出静态 bundle 后用静态服务，改动 e2e global-setup，属较大的上游变更，需另行决定）；#9 之所以通过，是借助父会话临时授权的 6 GiB。入口不会因此返回成功：阻塞时按套件失败非零退出。
+
+## 6 GiB/1 slot 验收（用户授权的临时预算；独立 ai-test 副本 `/tmp/pp14-validation.c5MctJNa`，共享安装与 config 未改）
+
+- 命令：`PATH=/tmp/pp14-validation.c5MctJNa:$PATH scripts/web-regression.sh /Users/cuilei/.paseo/worktrees/31e8lff2/impl-15-host-checkout`，串行单次，无 npm 缓存，未重试。
+- 留存的 prepared host checkout：`/Users/cuilei/.paseo/worktrees/31e8lff2/impl-15-host-checkout`（Paseo v0.18.1 / `57bdc689cc2db3b310e3588cf535137114a317d4` + 全部补丁；`package-lock.json` SHA-256 `b2eb25b3cb5cab4f76b4b80a482f5870d6befcd16cbe5a1d0203bdc327a5b9a8`）。注意 ai-test 在副本中运行，此目录未被容器修改。
+- run **`20261201-085422-df14ff`**：**FAIL，退出 1**。
+  - install ok（git init、npm ci、build:server、build:app-deps）；preflight ok（Playwright 1.58.2，实际启动 Chromium）；suite 执行：`Running 71 tests using 1 worker`，**68 passed、1 failed、2 skipped**，8.7 分钟。
+  - memory：`memory.peak=6442471424`，`oom=0`、`oom_kill=0`。此前 3g 下 OOM 的阻塞在 6 GiB 下消除。
+  - 日志定位到用例执行阶段（`stage=suite FAILED exit=1`，「用例执行失败（预检已通过）」），非预检/安装。
+- 失败用例（业务失败，非基础设施）：`e2e/browser/composer-attachments.spec.ts:63` “places picked and dropped images in the draft and keeps their thumbnails independent”，第 149 行 `expect(input).toHaveText(/^one two test\.png.*three$/)`，实际为 `test.png · 70 B×one two three`：选图后引用插入在文首而非光标处（“one two |three”）。截图/trace 在 run `artifacts/test-results/composer-attachments-Compo-4c3b3-heir-thumbnails-independent-browser/`。
+- 2 个 skipped 为 `composer-attachments.spec.ts:279`、`:306`（上游用例自身跳过）。
+- 范围说明：`composer-attachments.spec.ts` 此前没有任何记录的运行覆盖（#9 的 17 项 grep 只含另外两个文件），故不能判断此失败是否早于本票；未缩减范围、未修改用例或产品代码。需由 #9/#14 的所有者判断是产品回归、环境相关还是陈旧测试。
+- 结论：#15 的三阶段入口行为已在真实运行中验证（含 6 GiB 通过预检并执行完整 71 项），但**完整套件未通过**，入口如实非零退出。

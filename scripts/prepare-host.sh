@@ -42,3 +42,6 @@ test -f "$plugin/paseo-plugin.json"
 mkdir "$checkout/composer-enhancement-plugin"
 tar -C "$plugin" --exclude=node_modules --exclude=.git -cf - . |
   tar -C "$checkout/composer-enhancement-plugin" -xf -
+
+# Web e2e specs owned by this repository run with the host's own browser suite.
+cp "$repo"/tests/web/*.spec.ts "$checkout/packages/app/e2e/browser/"

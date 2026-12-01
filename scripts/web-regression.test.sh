@@ -64,11 +64,11 @@ check "artifacts exported" '[[ -f $tmp/ok/artifacts/test-results/trace.txt ]]'
 args=$(grep '^args:' "$tmp/ok/fx.log" | sed 's/^args: //; s/--workers=1 --retries=0//')
 sel=$(node -e '
   const args = process.argv[1].trim().split(/\s+/).filter(Boolean);
-  const files = ["agent-message-submission","composer-attachments","composer-autocomplete","composer-focus","composer-recall","agent-timeline-resume"].map(n=>"e2e/browser/"+n+".spec.ts");
+  const files = ["agent-message-submission","composer-attachments","composer-autocomplete","passage-comments","composer-focus","composer-recall","agent-timeline-resume"].map(n=>"e2e/browser/"+n+".spec.ts");
   const res = args.map(a => new RegExp(a));
   console.log(files.filter(f => res.some(r => r.test(f))).map(f=>f.split("/")[2].replace(".spec.ts","")).join(","));
 ' "$args")
-check "regex positional args select exactly the project files (got: $sel)" '[[ $sel == agent-message-submission,composer-attachments,composer-autocomplete ]]'
+check "regex positional args select exactly the project files (got: $sel)" '[[ $sel == agent-message-submission,composer-attachments,composer-autocomplete,passage-comments ]]'
 check "Metro limited to 1 worker" '[[ $(cd $tmp/ok/packages/app && node -p "require(\"./metro.config.cjs\").maxWorkers") == 1 ]]'
 check "no grep subset" '! grep -q -- "--grep" $tmp/ok/fx.log'
 

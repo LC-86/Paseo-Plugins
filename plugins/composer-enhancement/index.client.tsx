@@ -1,5 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { DisplaySettings, UnavailableSettings, messages } from "./client/display";
+import { addPassageComments } from "./client/passage-comments";
 import { displayPreferences } from "./shared/display";
 
 export default function contribute(client: PluginClientContext) {
@@ -10,7 +11,9 @@ export default function contribute(client: PluginClientContext) {
     icon: "Settings",
     Component: removeEnhancement ? DisplaySettings : UnavailableSettings,
   });
+  const removePassageComments = addPassageComments(client);
   return () => {
+    removePassageComments();
     removeSettings();
     removeEnhancement?.();
   };

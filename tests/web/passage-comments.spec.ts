@@ -62,6 +62,20 @@ async function opacity(locator: Locator): Promise<number> {
   return Number(await locator.evaluate((element) => getComputedStyle(element).opacity));
 }
 
+/**
+ * Clicks a code block's own Copy button the way a pointer reaches it. The button takes clicks only
+ * while the pointer is over its block, and Playwright checks what is under the button before it
+ * moves the pointer: if the block has moved out from under the pointer by then, every retry is
+ * blocked. So scroll first, point at a line of the code, and click once the button shows.
+ */
+async function copyCode(block: Locator, line: string): Promise<void> {
+  const button = block.getByRole("button", { name: "Copy code" });
+  await button.scrollIntoViewIfNeeded();
+  await block.getByText(line).hover();
+  await expect.poll(() => opacity(button)).toBe(1);
+  await button.click();
+}
+
 test("quotes the second list item of a streaming reply into one sent message", async ({
   page,
   context,
@@ -355,8 +369,7 @@ test("comments on a list item, a code block and two identical passages travel in
     await codeButton.click();
     await expect(preview).not.toContainText(SECOND_ITEM);
     await expect(preview).not.toContainText(CLOSING);
-    await preview.getByText("const attempts = 3;").hover();
-    await preview.getByRole("button", { name: "Copy code" }).click();
+    await copyCode(preview, "const attempts = 3;");
     await expect.poll(clipboard).toBe(MULTI_CODE);
     await shot("code-comment-editor");
     await editor.getByRole("button", { name: "Cancel" }).click();
@@ -411,6 +424,8 @@ test("comments on a list item, a code block and two identical passages travel in
     await expect.poll(() => sends.length).toBe(1);
     expect(sends[0]).toBe(message);
     await expect.poll(received, { timeout: 30_000 }).toEqual(["Explain draft handling.", message]);
+    // The reply to this message streams in below the cards; let it finish so the cards hold still.
+    await agent.client.waitForFinish(agent.agentId, 60_000);
     for (const left of [
       "Save the draft before sending",
       "Clear the draft after a successful send",
@@ -442,8 +457,7 @@ test("comments on a list item, a code block and two identical passages travel in
 
     const codeQuote = await open(sent, 1);
     await expect(sent.getByTestId("passage-comment-quote")).toHaveCount(1);
-    await codeQuote.getByText("const attempts = 3;").hover();
-    await codeQuote.getByRole("button", { name: "Copy code" }).click();
+    await copyCode(codeQuote, "const attempts = 3;");
     await expect.poll(clipboard).toBe(MULTI_CODE);
     await expect(await open(sent, 3)).toHaveText(SAME);
     await expect(sent.getByTestId("passage-comment-quote")).toHaveCount(2);

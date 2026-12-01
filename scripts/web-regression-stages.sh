@@ -88,7 +88,7 @@ preflight_stage() {
 # Playwright 位置参数是对文件路径的正则（不是 shell glob）。
 suite_stage() {
   npm run test:e2e --workspace=@getpaseo/app -- --workers=1 --retries=0 \
-    'e2e/browser/(agent-message-submission|composer-attachments|composer-autocomplete|passage-comments)\.spec\.ts$'
+    'e2e/browser/(agent-message-submission|composer-attachments|composer-autocomplete|passage-comments|passage-draft-retry)\.spec\.ts$'
 }
 
 log "stage=install start (npm ci, build:server, build:app-deps)"

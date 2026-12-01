@@ -1,0 +1,112 @@
+[web-regression] stage=install start (npm ci, build:server, build:app-deps)
+
+added 3 packages in 3s
+[web-regression] npm-cache evidence: network_tarballs=2 cache_only_tarballs=0
+
+> build:server
+> echo build:server ok
+
+build:server ok
+
+> build:app-deps
+> find /usr/lib -name 'libnss3.so*' -print -delete
+
+/usr/lib/aarch64-linux-gnu/libnss3.so
+[web-regression] stage=install ok
+[web-regression] stage=preflight start (安装并启动锁定 Playwright 配套 Chromium)
+[web-regression] playwright Version 1.58.2
+Removing unused browser at /ms-playwright/chromium-1248
+Removing unused browser at /ms-playwright/chromium_headless_shell-1248
+Removing unused browser at /ms-playwright/ffmpeg-1013
+Removing unused browser at /ms-playwright/firefox-1555
+Removing unused browser at /ms-playwright/webkit-2370
+Downloading Chrome for Testing 145.0.7632.6 (playwright chromium v1208) from https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1208/chromium-linux-arm64.zip
+|                                                                                |   0% of 179.6 MiB
+|■■■■■■■■                                                                        |  10% of 179.6 MiB
+|■■■■■■■■■■■■■■■■                                                                |  20% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■                                                        |  30% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                                |  40% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                        |  50% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                |  60% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                        |  70% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                |  80% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■        |  90% of 179.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■| 100% of 179.6 MiB
+Chrome for Testing 145.0.7632.6 (playwright chromium v1208) downloaded to /ms-playwright/chromium-1208
+Downloading FFmpeg (playwright ffmpeg v1011) from https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1011/ffmpeg-linux-arm64.zip
+|                                                                                |   0% of 1.6 MiB
+|■■■■■■■■                                                                        |  10% of 1.6 MiB
+|■■■■■■■■■■■■■■■■                                                                |  20% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■                                                        |  30% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                                |  40% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                        |  50% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                |  60% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                        |  70% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                |  80% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■        |  90% of 1.6 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■| 100% of 1.6 MiB
+FFmpeg (playwright ffmpeg v1011) downloaded to /ms-playwright/ffmpeg-1011
+Downloading Chrome Headless Shell 145.0.7632.6 (playwright chromium-headless-shell v1208) from https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1208/chromium-headless-shell-linux-arm64.zip
+|                                                                                |   0% of 106.4 MiB
+|■■■■■■■■                                                                        |  10% of 106.4 MiB
+|■■■■■■■■■■■■■■■■                                                                |  20% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■                                                        |  30% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                                |  40% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                        |  50% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                                |  60% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                        |  70% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■                |  80% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■        |  90% of 106.4 MiB
+|■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■| 100% of 106.4 MiB
+Chrome Headless Shell 145.0.7632.6 (playwright chromium-headless-shell v1208) downloaded to /ms-playwright/chromium_headless_shell-1208
+Playwright Host validation warning: 
+╔════════════════════════════════════════════════════════════════════════════════════════════╗
+║ Host system is missing dependencies to run browsers.                                       ║
+║ This is most likely due to Docker image version not matching Playwright version:           ║
+║ - Playwright  : 1.58.2                                                                     ║
+║ - Docker image: 1.64.0                                                                     ║
+║                                                                                            ║
+║ Either:                                                                                    ║
+║ - (recommended) use Docker image "mcr.microsoft.com/playwright:v1.58.2-noble"              ║
+║ - (alternative 1) run the following command inside Docker to install missing dependencies: ║
+║                                                                                            ║
+║     npx playwright install-deps                                                            ║
+║                                                                                            ║
+║ - (alternative 2) use apt inside Docker:                                                   ║
+║                                                                                            ║
+║     apt-get install libnss3                                                                ║
+║                                                                                            ║
+║ <3 Playwright Team                                                                         ║
+╚════════════════════════════════════════════════════════════════════════════════════════════╝
+    at validateDependenciesLinux (/work/node_modules/playwright-core/lib/server/registry/dependencies.js:269:9)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async Registry._validateHostRequirements (/work/node_modules/playwright-core/lib/server/registry/index.js:991:14)
+    at async Registry._validateHostRequirementsForExecutableIfNeeded (/work/node_modules/playwright-core/lib/server/registry/index.js:1113:7)
+    at async Registry.validateHostRequirementsForExecutablesIfNeeded (/work/node_modules/playwright-core/lib/server/registry/index.js:1102:7)
+    at async i.<anonymous> (/work/node_modules/playwright-core/lib/cli/program.js:174:7)
+browserType.launch: 
+╔════════════════════════════════════════════════════════════════════════════════════════════╗
+║ Host system is missing dependencies to run browsers.                                       ║
+║ This is most likely due to Docker image version not matching Playwright version:           ║
+║ - Playwright  : 1.58.2                                                                     ║
+║ - Docker image: 1.64.0                                                                     ║
+║                                                                                            ║
+║ Either:                                                                                    ║
+║ - (recommended) use Docker image "mcr.microsoft.com/playwright:v1.58.2-noble"              ║
+║ - (alternative 1) run the following command inside Docker to install missing dependencies: ║
+║                                                                                            ║
+║     npx playwright install-deps                                                            ║
+║                                                                                            ║
+║ - (alternative 2) use apt inside Docker:                                                   ║
+║                                                                                            ║
+║     apt-get install libnss3                                                                ║
+║                                                                                            ║
+║ <3 Playwright Team                                                                         ║
+╚════════════════════════════════════════════════════════════════════════════════════════════╝
+    at [eval]:4:38
+    at [eval]:11:7
+    at [eval]-wrapper:6:24 {
+  name: 'Error'
+}
+[web-regression] stage=preflight FAILED
+[web-regression] 预检失败，未执行用例

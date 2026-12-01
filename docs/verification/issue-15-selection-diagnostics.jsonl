@@ -1,0 +1,4 @@
+{"label":"after-caret-set-before-picker","editorFocused":true,"rangeCount":1,"isCollapsed":true,"anchorOffset":8,"focusOffset":8,"anchorInEditor":true,"focusInEditor":true,"anchorTextOffset":8,"focusTextOffset":8,"editorTextLength":13}
+{"label":"picker-open","editorFocused":false,"rangeCount":1,"isCollapsed":true,"anchorOffset":0,"focusOffset":0,"anchorInEditor":false,"focusInEditor":false,"anchorTextOffset":null,"focusTextOffset":null,"editorTextLength":13}
+{"label":"picker-open-after-end","editorFocused":true,"rangeCount":1,"isCollapsed":true,"anchorOffset":13,"focusOffset":13,"anchorInEditor":true,"focusInEditor":true,"anchorTextOffset":13,"focusTextOffset":13,"editorTextLength":13}
+{"label":"after-insert-before-assertion","editorFocused":true,"rangeCount":1,"isCollapsed":true,"anchorOffset":5,"focusOffset":5,"anchorInEditor":true,"focusInEditor":true,"anchorTextOffset":29,"focusTextOffset":29,"editorTextLength":29}

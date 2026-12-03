@@ -61,7 +61,7 @@ export function followupAdmission(receipts, retry, question) {
 
 // The runtime observations (draft, painted pixels, completed and refreshed reply) cannot be
 // inferred from receipt counts. Missing observations never qualify for a waiver.
-export function retryDisposition({
+function retryDisposition({
   draftAndRetry,
   admission,
   history,
@@ -82,4 +82,18 @@ export function retryDisposition({
   if (!other.every((v) => v === "PASS")) return "UNVERIFIED";
   if (history.verdict === "FAIL" && history.knownDuplicate) return "KNOWN_HISTORY_ONLY";
   return history.verdict === "PASS" ? "PASS" : "UNVERIFIED";
+}
+
+/** Recompute the same report from live or archived evidence. Never infer completion from admission. */
+export function retryReport({ expected, retryReceipts, nextReceipts, history, observations }) {
+  const admittedRetry = retryReceipts?.find(
+    (r) => !r.rejected && r.parts?.some((p) => p.type === "text" && p.text === expected.message)
+  );
+  const checks = {
+    ...observations,
+    admission: retryAdmission(retryReceipts, expected),
+    history: historyVerdict(history, expected),
+    followupAdmission: followupAdmission(nextReceipts, admittedRetry, expected.question),
+  };
+  return { ...checks, disposition: retryDisposition(checks) };
 }

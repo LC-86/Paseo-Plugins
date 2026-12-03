@@ -18,13 +18,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { retryAdmission, historyVerdict, followupAdmission, retryDisposition } from './retry-verdicts.mjs';
+import { retryAdmission, historyVerdict, followupAdmission, retryReport } from './retry-verdicts.mjs';
 
 const [, , appPath, hostCheckout, pluginSource, recorderSource, focus] = process.argv;
 const reverseMixed = "G-reverse-identical-mixed";
 const mixedCode = "H-list-code-mixed";
 const markdownEdges = "I-markdown-boundaries";
-const retryPhase = "B-mixed-retry";
+const retryPhase = "B-retry-admission";
 const initialHistoryPhase = 'B-history-before-reload';
 const viewportPhase = "B-retry-viewport";
 const historyPhase = "B-retry-history";
@@ -555,6 +555,7 @@ try {
   const retryExpected = { seed: 'Explain draft handling.', message: `调查员  看图 然后 /review first /summarize second ${BEFORE}${group(LOC2, ITEM, ON_ITEM)}${AFTER}`, imageHashes: [sha(RED), sha(BLUE)] };
   const question = 'Continue this session: follow-up J only.';
   let retried, initialHistory, history, retryStart, nextSendStart;
+  let retryAttempted = false;
   await phase(retryPhase, async () => {
     retryStart = phaseStart;
     const { agentId, url } = await makeAgent("Mixed retry");
@@ -617,6 +618,7 @@ try {
     await rm(REJECT_FILE, { force: true });
     await composer().focus();
     await page.keyboard.press("Enter");
+    retryAttempted = true;
     await expect.poll(() => admitted().length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
     const [, last] = admitted();
     retried = { agentId, last, beforeRetry, afterRefusal };
@@ -710,13 +712,20 @@ try {
     await page.reload();
     await expect(composer()).toHaveAttribute('contenteditable', 'true', {timeout:30_000});
     const reloaded = await readHistory();
-    history = {afterRefusal: afterRefusal.timelineTexts, afterRetry: initialHistory.timeline, afterReload: reloaded.timeline,
+    const observed = {afterRefusal: afterRefusal.timelineTexts, afterRetry: initialHistory.timeline, afterReload: reloaded.timeline,
       visibleBefore: initialHistory.visibleCopies, visibleAfter: reloaded.visibleCopies};
-    await writeFile(path.join(artifacts, 'B-history.json'), JSON.stringify(history, null, 2));
+    await writeFile(path.join(artifacts, 'B-history.json'), JSON.stringify(observed, null, 2));
+    history = observed;
     return historyVerdict(history, retryExpected);
   }, noRetry || (!initialHistory && 'Missing pre-reload history observation'));
 
-  // B above keeps the strict history assertion. This independent verdict is about the *next*
+  // Preserve the original B verdict independently of J, including a strict red history check.
+  if (retryStart !== undefined) {
+    const statuses = [retryPhase, initialHistoryPhase, viewportPhase, historyPhase].map(name => results.find(r => r.phase === name)?.status);
+    results.push({ phase: 'B-mixed-retry', status: statuses.includes('FAIL') ? 'FAIL' : statuses.every(s => s === 'PASS') ? 'PASS' : 'UNVERIFIED' });
+  }
+
+  // This independent verdict is about the *next*
   // turn of that very same conversation, after the UI has refreshed and still shows the history.
   await phase(followupPhase, async () => {
     const { agentId, last } = retried;
@@ -759,12 +768,22 @@ try {
     const status = name => results.find(r => r.phase === name)?.status ?? 'UNVERIFIED';
     const log = recordedPrompts();
     // Continuous receiver window: catch an automatic replay even between two GUI phases.
-    const admission = retryAdmission(log.slice(retryStart, nextSendStart), retryExpected);
-    const next = followupAdmission(nextSendStart === undefined ? null : log.slice(nextSendStart), retried?.last, question);
-    const observedHistory = historyVerdict(history, retryExpected);
-    const checks = {draftAndRetry: status(retryPhase), admission, history: observedHistory, historyRead: status(initialHistoryPhase), viewport: status(viewportPhase), followupAdmission: next, continuation: status(followupPhase)};
-    const disposition = status(historyPhase) === observedHistory.verdict ? retryDisposition(checks) : 'BLOCKED';
-    const report = { ...checks, disposition };
+    const historyReadFailed = [status(initialHistoryPhase), status(historyPhase)].includes('FAIL') && !history;
+    const evidence = {
+      expected: { ...retryExpected, question },
+      retryReceipts: retryAttempted ? log.slice(retryStart, nextSendStart) : null,
+      nextReceipts: nextSendStart === undefined ? null : log.slice(nextSendStart),
+      history: history ?? null,
+      observations: {
+        draftAndRetry: status(retryPhase),
+        historyRead: historyReadFailed ? 'FAIL' : history ? 'PASS' : 'UNVERIFIED',
+        viewport: status(viewportPhase),
+        continuation: nextSendStart === undefined ? 'UNVERIFIED' : status(followupPhase),
+      },
+    };
+    await writeFile(path.join(artifacts, 'retry-evidence.json'), JSON.stringify(evidence, null, 2));
+    const report = retryReport(evidence);
+    const { disposition } = report;
     await writeFile(path.join(artifacts, 'retry-verdicts.json'), JSON.stringify(report, null, 2));
     results.push({phase:'retry-summary', status: disposition === 'PASS' ? 'PASS' : disposition === 'UNVERIFIED' ? 'UNVERIFIED' : 'FAIL', detail: report});
   }

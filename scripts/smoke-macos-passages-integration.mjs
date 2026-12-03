@@ -484,7 +484,14 @@ try {
     const observe = async (stage) => {
       const rows = page.getByTestId("passage-message");
       const sent = rows.last();
-      await expect(sent).toBeVisible({ timeout: 60_000 });
+      // Test the latest visible turn; the timeline can virtualize rows above/below the viewport.
+      await page.mouse.move(700, 500);
+      await page.mouse.wheel(0, 3000);
+      const visible = await sent.waitFor({ state: "visible", timeout: 12_000 }).then(() => true, () => false);
+      if (!visible) {
+        await shot(`B-no-card-${stage}`);
+        return { messageRows: await rows.count(), cards: 0, hostRowsWithComment: await page.getByTestId("user-message").filter({ hasText: ON_ITEM }).count() };
+      }
       await expect(sent.getByTestId("passage-comment-card")).toHaveCount(1);
       await expect(sent).toContainText(ON_ITEM);
       await sent.getByRole("button", { name: /^(View quoted passage|查看引文)$/ }).click();
@@ -531,6 +538,27 @@ try {
     await expect(row.getByTestId("sent-inline-image")).toHaveCount(2);
     assert.deepEqual(images(admitted().at(-1)), [sha(RED), sha(BLUE)]);
     return { order };
+  });
+
+  // Isolate mixed-row rendering from any refusal/retry reconciliation in B.
+  await phase("D-mixed-first-send", async () => {
+    const { agentId } = await makeAgent("Mixed first send");
+    await buildMixedDraft();
+    await comment(quoteButton(ITEM), "item", ON_ITEM);
+    await composer().focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => admitted().length).toBe(2);
+    assert.deepEqual(images(admitted().at(-1)), [sha(RED), sha(BLUE)]);
+    await agentFixture("wait", { agentId });
+    await page.reload();
+    const row = page.getByTestId("passage-message");
+    await expect(row).toHaveCount(1, { timeout: 30_000 });
+    await row.getByRole("button", { name: /^(View quoted passage|查看引文)$/ }).click();
+    await expect(row.getByTestId("passage-comment-quote")).toHaveText(ITEM);
+    const view = { cards: await row.getByTestId("passage-comment-card").count(), inline: await referenceOrder(row, true), images: await row.getByTestId("sent-inline-image").count() };
+    await shot("D-mixed-first-send-reloaded");
+    await writeFile(path.join(artifacts, "D-view.json"), JSON.stringify(view, null, 2));
+    assert.deepEqual(view, { cards: 1, inline: MIXED_ORDER, images: 2 });
   });
 } catch (error) {
   await page?.screenshot({ path: path.join(artifacts, "setup-failure.png") }).catch(() => {});

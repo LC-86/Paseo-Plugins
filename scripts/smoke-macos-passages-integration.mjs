@@ -492,6 +492,11 @@ try {
     const view = async (stage) => {
       const row = page.locator(selector).getByTestId("user-message");
       await expect(row).toHaveCount(1, { timeout: 30_000 });
+      // The host may collapse a long message. Read the full code and second question as a user would.
+      if (second.quote === FENCE) {
+        const more = row.getByText(/^(Show more|展开|显示更多)$/);
+        if (await more.isVisible()) await more.click();
+      }
       await row.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
       await expect(row).toBeInViewport({ ratio: 1 });
       const rowText = await row.innerText();
@@ -500,6 +505,7 @@ try {
       assert.equal(rowText.split(ITEM).length - 1, second.quote === ITEM ? 2 : 1);
       if (second.quote === FENCE) {
         assert.ok(rowText.includes(group(LOC_CODE, FENCE, ON_CODE).trim()), "visible code retains its blank line and indentation");
+        await expect(row.getByText(/^(Show more|展开|显示更多)$/)).toHaveCount(0);
       }
       const order = await referenceOrder(row, true);
       assert.deepEqual(order, MIXED_ORDER);

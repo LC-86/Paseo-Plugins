@@ -120,7 +120,10 @@ await writeFile(
     '    if (command === "create") out = { agentId: (await client.createAgent(input)).id };',
     '    else if (command === "send") await client.sendAgentMessage(input.agentId, input.text);',
     '    else if (command === "wait") await client.waitForFinish(input.agentId, 60000);',
-    '    else if (command === "received") {',
+    '    else if (command === "userRows") {',
+    '      const { entries } = await client.fetchAgentTimeline(input.agentId, { direction: "tail", limit: 200 });',
+    '      out = entries.filter(e => e.item.type === "user_message").map(({item}) => ({ messageId: item.messageId, clientMessageId: item.clientMessageId, text: item.text }));',
+    '    } else if (command === "received") {',
     '      const timeline = await client.fetchAgentTimeline(input.agentId, { direction: "tail", limit: 200 });',
     '      out = timeline.entries.map((entry) => entry.item).filter((item) => item.type === "user_message").map((item) => item.text);',
     '    } else throw new Error("Unknown command " + command);',
@@ -501,6 +504,7 @@ try {
       timelineTexts: await agentFixture("received", { agentId }),
       cardsInTimeline: await page.getByTestId("passage-message").count(),
     };
+    const beforeRetry = await agentFixture("userRows", { agentId });
     await writeFile(path.join(artifacts, "B-refusal.json"), JSON.stringify(afterRefusal, null, 2));
     assert.deepEqual(await snapshot(), saved);
 
@@ -522,21 +526,47 @@ try {
     await agentFixture("wait", { agentId });
     const retryTimeline = await agentFixture("received", { agentId });
 
+    const afterRetry = await agentFixture("userRows", { agentId });
+    const ids = (row) => [row.messageId, row.clientMessageId].filter(Boolean);
+    const priorIds = new Set(beforeRetry.flatMap(ids));
+    const newRows = afterRetry.filter(row => row.text === text(last) && ids(row).length && ids(row).every(id => !priorIds.has(id)));
+    await writeFile(path.join(artifacts, "B-retry-identity.json"), JSON.stringify({ beforeRetry, afterRetry, newRows }, null, 2));
+    assert.ok(beforeRetry.every(row => ids(row).length), "each pre-retry row must be identifiable");
+    assert.equal(newRows.length, 1, "one new persisted user row after the one admitted retry");
+    const retryIds = [...new Set(ids(newRows[0]))];
     const observe = async (stage) => {
       const rows = page.getByTestId("user-message").filter({ hasText: ON_ITEM });
-      // Test the latest visible turn; the timeline can virtualize rows above/below the viewport.
-      await page.mouse.move(700, 500);
-      await page.mouse.wheel(0, 3000);
-      const visible = await rows.last().waitFor({ state: "visible", timeout: 12_000 }).then(() => true, () => false);
-      if (!visible) {
-        await shot(`B-no-row-${stage}`);
-        return { rowsWithComment: await rows.count(), visible: false };
-      }
-      const sent = rows.last();
+      const selector = await page.evaluate(ids => ids.map(id => `[data-message-id="${CSS.escape(id)}"]`).join(", "), retryIds);
+      const sent = page.locator(selector).getByTestId("user-message").filter({ hasText: ON_ITEM });
+      await expect(sent).toHaveCount(1, { timeout: 15_000 });
+      await sent.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(sent).toBeInViewport({ ratio: 1 });
       await expect(sent).toContainText(ITEM);
       await expect(sent).toContainText(`Comment on ${LOC2} of the assistant's reply`);
       await expect(sent).not.toContainText("list 1, under");
-      await shot(`B-sent-${stage}`);
+      const thumbs = sent.getByTestId("sent-inline-image").locator("img");
+      await expect(thumbs).toHaveCount(2);
+      for (const img of await thumbs.all()) await expect(img).toBeInViewport({ ratio: 1 });
+      await expect.poll(async () => (await sentImages(sent)).map(img => img.colour)).toEqual(["red", "blue"]);
+      const centers = await thumbs.evaluateAll(imgs => imgs.map(img => {
+        const r = img.getBoundingClientRect();
+        return { x: Math.floor(r.left + r.width / 2), y: Math.floor(r.top + r.height / 2) };
+      }));
+      const messageId = await sent.evaluate(el => el.closest("[data-message-id]").dataset.messageId);
+      // Read the full composited viewport screenshot, NOT the img source. This also catches occlusion.
+      const file = `B-sent-${stage}.png`;
+      const png = await page.screenshot({ path: path.join(artifacts, file), scale: "css" });
+      const pixels = await page.evaluate(async ({ png64, centers }) => {
+        const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${png64}`)).blob());
+        const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+        ctx.drawImage(bitmap, 0, 0); bitmap.close();
+        return centers.map(({x, y}) => Array.from(ctx.getImageData(x, y, 1, 1).data));
+      }, { png64: png.toString("base64"), centers });
+      const evidence = { stage, messageId, documentTimeOrigin: await page.evaluate(() => performance.timeOrigin), file,
+        sha256: createHash("sha256").update(png).digest("hex"), centers, pixels, rowText: await sent.innerText(), inline: await referenceOrder(sent, true) };
+      await writeFile(path.join(artifacts, `B-viewport-${stage}.json`), JSON.stringify(evidence, null, 2));
+      const [[r1,g1,b1,a1],[r2,g2,b2,a2]] = pixels;
+      assert.ok(r1 > 150 && g1 < 100 && b1 < 100 && a1 === 255 && b2 > 150 && r2 < 100 && g2 < 100 && a2 === 255, "retry row must paint red, then blue, on screen");
       return {
         rowsWithComment: await rows.count(),
         visible: true,

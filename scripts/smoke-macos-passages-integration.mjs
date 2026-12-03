@@ -704,7 +704,8 @@ try {
     const answer = "Follow-up J completed by the isolated receiver.";
     const checkReplies = () => agentFixture("assistantTexts", { agentId });
     const before = await checkReplies();
-    assert.deepEqual(before, [REPLY, REPLY], "seed and accepted retry each produced one reply; refusal produced none");
+    const refusalNotice = "[System Error] Rejected by the isolated receiver";
+    assert.deepEqual(before, [REPLY, refusalNotice, REPLY], "two provider replies and the host's explicit rejection notice");
     assert.deepEqual(await snapshot(), { text: "", order: [], previews: 0 });
     await writeFile(REPLY_FILE, answer);
     try {
@@ -725,8 +726,9 @@ try {
       assert.equal(next.sessionId, sessionId);
       assert.notEqual(next.clientMessageId, retryMessageId);
       assert.deepEqual(next.parts, [{ type: "text", text: question }], "new input only, no text/images from the previous attempt");
-      return { retryCopiesInHistory: rows.filter(t => t === retried.text).length, repliesBefore: before.length,
-        repliesAfter: after.length, acceptedFollowups: 1, input: question, answer, sameProviderSession: true };
+      return { retryCopiesInHistory: rows.filter(t => t === retried.text).length, refusalNotice,
+        providerRepliesBefore: before.filter(t => t === REPLY).length, providerRepliesAfter: after.filter(t => t !== refusalNotice).length,
+        acceptedFollowups: 1, input: question, answer, sameProviderSession: true };
     } finally {
       await writeFile(REPLY_FILE, REPLY);
     }

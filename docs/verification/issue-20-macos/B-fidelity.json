@@ -1,0 +1,64 @@
+{
+  "actual": {
+    "afterRefusal": {
+      "timelineTexts": [
+        "Explain draft handling.",
+        "调查员  看图 然后 /review first /summarize second 前文。\n<passage-comment>\n<quote>\n发送失败时保留草稿\n</quote>\n<comment>\n关闭应用后还在吗？\n</comment>\n</passage-comment>\n后文。"
+      ],
+      "cardsInTimeline": 0
+    },
+    "retryTimeline": [
+      "Explain draft handling.",
+      "调查员  看图 然后 /review first /summarize second 前文。\n<passage-comment>\n<quote>\n发送失败时保留草稿\n</quote>\n<comment>\n关闭应用后还在吗？\n</comment>\n</passage-comment>\n后文。",
+      "调查员  看图 然后 /review first /summarize second 前文。\n<passage-comment>\n<quote>\n发送失败时保留草稿\n</quote>\n<comment>\n关闭应用后还在吗？\n</comment>\n</passage-comment>\n后文。"
+    ],
+    "sentView": {
+      "messageRows": 0,
+      "cards": 0,
+      "hostRowsWithComment": 0
+    },
+    "reloadedView": {
+      "messageRows": 0,
+      "cards": 0,
+      "hostRowsWithComment": 0
+    }
+  },
+  "expected": {
+    "afterRefusal": {
+      "timelineTexts": [
+        "Explain draft handling."
+      ],
+      "cardsInTimeline": 0
+    },
+    "retryTimeline": [
+      "Explain draft handling.",
+      "调查员  看图 然后 /review first /summarize second 前文。\n<passage-comment>\n<quote>\n发送失败时保留草稿\n</quote>\n<comment>\n关闭应用后还在吗？\n</comment>\n</passage-comment>\n后文。"
+    ],
+    "sentView": {
+      "messageRows": 1,
+      "cards": 1,
+      "inlineReferences": [
+        "mac-investigator",
+        "image:red.png",
+        "skill:review",
+        "skill:summarize",
+        "image:blue.png"
+      ],
+      "inlineImages": 2,
+      "hostRowsWithComment": 0
+    },
+    "reloadedView": {
+      "messageRows": 1,
+      "cards": 1,
+      "inlineReferences": [
+        "mac-investigator",
+        "image:red.png",
+        "skill:review",
+        "skill:summarize",
+        "image:blue.png"
+      ],
+      "inlineImages": 2,
+      "hostRowsWithComment": 0
+    }
+  }
+}

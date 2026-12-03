@@ -1,30 +1,24 @@
-# #20 段落批注：Mac 实包集成验收（重点 #23）
+# #20 局部验收：Mac 日常版段落批注
 
-状态：**未执行——ai-test macOS 虚拟机不可达，没有任何 Mac 实包验收结果。** 下列只是已准备好、可复跑的脚本，**没有产生通过或失败的产品证据**。
+**2026-12-03：插件已在日常版实包运行；纯文字多批注通过，图文批注未通过。** 本轮只测 Mac。主 Mac 上的 `/Applications/Paseo.app`（0.18.1）只读打包；用 `ai-test macos-gui` 在 UTM 中运行副本，独立 daemon 和干净 profile，经 CLI 安装工作树插件与测试 provider，不传用户配置/凭据。不是在主 Mac 部署，也不是 Web 或 trial 代测。
 
-## 阻塞（INFRA_ERROR，非产品失败）
+最终运行 `20261203-122643-37c522`，工作树 `22e5a4c`（clean），测试退出码 1。签名核验、应用/插件 SHA-256 与 run ID 见 [paseo-verification.json](issue-20-macos/paseo-verification.json)；各阶段原始判定见 [integration-results.json](issue-20-macos/integration-results.json)。产品插件与 `cffccc2` 相同，CLI 确认 `running`。总结果不可记为 PASS。
 
-- `20261203-115135-cdec46`、`20261203-115920-037683`：`虚拟机 AI-Test-macOS 在 180 秒内未能通过 SSH 连接；utmctl status 报告 started；SSH LocalHostName exit=255`。
-- 直接核对：`ping 192.168.64.2` 100% 丢包；`ai-test doctor` 在本机无输出地挂起（已终止）。`ai-test status` 无占用锁，也无其他 macOS 任务。
-- 按 ai-test 规则不改在主 Mac 桌面运行；也未擅自重启/修复 VM（宿主级操作）。需要用户处理 UTM 虚拟机 `AI-Test-macOS` 后重跑下面的命令。
+| Mac 场景 | 结果 | 观察 |
+| --- | --- | --- |
+| A. 非空纯文字草稿，引用列表第二项和含缩进、空行的代码块 | **通过** | 先取消一次，再保存两组，前后文字不变；手动一次发送，测试 provider 逐字收到；两张卡片可分别展开，刷新后仍在，复制代码与原文相同。[截图](issue-20-macos/A-cards-reloaded.png) |
+| B. 含两图、技能和 Agent 引用的草稿；拒绝后手动重试 | **部分动作通过，整体失败** | 草稿保存、重开、被拒后恢复。测试 provider 拒绝一次，无自动重发；手动重试后只接纳一次批注消息，[红、蓝两张图顺序和散列均正确](issue-20-macos/B-mixed-retry-receipts.json)。但是 daemon 时间线在拒绝后已记录一条该正文，重试后有两条相同正文；当前对话和刷新后均没有可查看的该批注卡片。时间线记录次数不是 provider 接纳次数。[观察与预期](issue-20-macos/B-fidelity.json) · [截图](issue-20-macos/B-no-card-reloaded.png) |
+| C. 同样图文直接发送，不加批注 | **通过** | 宿主原行正常显示两图及智能体/技能引用，五个引用的顺序正确。[截图](issue-20-macos/C-host-row.png) |
+| D. 同样图文加批注，第一次就成功，无拒绝 | **失败** | 接收端收到两图，刷新后批注卡片可展开。卡片所在行显示 **0 张原图、0 个行内引用**。这证明图文显示缺口并不需要重试才能复现。[观察](issue-20-macos/D-view.json) · [截图](issue-20-macos/D-mixed-first-send-reloaded.png) |
 
-## 已准备（本提交）
+B 的失败点是**测试 provider** 拒绝发送，不同于 Web 在网关先拒绝的用例。未把两种拒绝视为相同，也未据此推断所有生产 provider 或所有发送失败都会导致重复历史。C/D 区分了原生图文显示和批注行显示。见 [Web #23 记录](issue-23.md)。
 
-- `scripts/verify-macos-passages-integration.mjs <Paseo.app>`：对**只读的安装包副本**（默认 `/Applications/Paseo.app`，本机核对为 0.18.1）取 `app.asar`/`CodeResources`/renderer 指纹、`codesign --verify`，把 .app 压缩包、插件源码、recorder 夹具传入 VM（不传用户数据/凭据，主 Mac 不启动该 App、不动主 daemon），并在 `paseo-verification.json` 写入 app 指纹、插件/夹具/脚本/压缩包 SHA-256、项目 HEAD/dirty 状态与 run ID。
-- `scripts/smoke-macos-passages-integration.mjs`（在 VM 内）：全新 daemon home 与 profile，由 App 自管 daemon；用 CLI 安装当前工作树插件与 recorder（`plugin ls` 与指纹写入 `plugins.json`，断言插件 `running`）。三个阶段互相独立，前一阶段失败不影响后续阶段取证，结果写 `integration-results.json`：
-  - **A 纯文字**：非空草稿 `前文。后文。`；先取消一次，再依次批注第二个列表项和含空行/缩进的代码块；一次 Enter；断言 provider 边界收到的文字逐字等于草稿、只多一次接纳；两张卡片，分别展开、卡片内 Copy code 得到原代码；刷新后重复。
-  - **B 图文**：智能体引用 + `/review` `$summarize` 技能 + 两张可区分图片（粘贴，走 App 真实附件存储）+ 批注；取消/保存/刷新恢复；recorder 以标志文件让 provider 明确拒绝（不接纳、不产生用户消息），核对草稿逐项恢复、无自动重发；删除标志后手动重试，核对 provider 收到一次、图片 `[红, 蓝]` 顺序与字节哈希；刷新后卡片与原图/引用是否共存（预期因 #23 已记录的契约缺口**失败**，不会被当作成功；断言失败时 `B-fidelity.json` 保留观察）。
-  - **C 对照**：同一混排草稿不加批注，断言宿主原行引用顺序与两张图。
-- `tests/web-fixtures/prompt-recorder-provider/`：夹具增加 `review`/`summarize` 技能命令、`t23-reject` 标志拒绝、`t23-reply.txt` 自定义回复（均为增量，默认行为不变；**Web 回归未在此改动后重跑**）。
-
-## 复跑
+## 复跑与历史
 
 ```sh
 node scripts/verify-macos-passages-integration.mjs /Applications/Paseo.app
 ```
 
-结果在 `AI_TEST_RUN_DIR`（`summary.json`、`paseo-verification.json`、`integration-results.json`、截图）。若 `/Applications/Paseo.app` 因故不可用，可改用 #21 的已签名 trial（需自行指定其路径；该脚本以 `<name>.app` 的 Helper 名称推导，未对 trial 名称做过验证）。
+原始 `summary.json`、`paseo-verification.json` 在 `AI_TEST_RUN_DIR`；`integration-results.json`、分阶段接收记录和截图在其 `artifacts/` 下。本次没有修改产品插件、宿主或用户安装，也没有重新运行 Web 全套。iOS、Android、跨设备不在本轮。
 
-## 未验证
-
-脚本本身未在 VM 内执行过：选择器、provider 拒绝是否让宿主按“明确失败”恢复草稿、命令列表是否生成技能引用、粘贴图片进入行内等均为**未验证假设**。iPhone/Android 与跨设备已按用户要求延期。AC4 的已知缺口见 `issue-23.md`，结论不变。
+重启 UTM 前两次运行 `20261203-115135-cdec46`、`20261203-115920-037683` 均在 SSH 握手前 `INFRA_ERROR`，不计产品结果。重启后 `20261203-122125-63ce3f` 的 A 已通过；B 的测试统计串入 A 的接收记录，遗留拒绝标志影响 C。修正测试隔离（`6862dce`），并使拒绝历史与 provider 接纳分开取证、不中断后续显示检查（`a818c97`、`22e5a4c`），最终按上述四个阶段报告。没有通过放宽图片或卡片断言把缺口变成通过。

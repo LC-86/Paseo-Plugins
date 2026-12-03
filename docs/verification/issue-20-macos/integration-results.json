@@ -1,0 +1,34 @@
+[
+  {
+    "phase": "A-plain-two-comments",
+    "status": "PASS",
+    "detail": {
+      "receivedAtProvider": 2
+    },
+    "seconds": 4.123
+  },
+  {
+    "phase": "B-mixed-retry",
+    "status": "FAIL",
+    "error": "no rejected row or duplicate on retry; images and references shown with the card\n+ actual - expected\n... Skipped lines\n\n  {\n    afterRefusal: {\n      cardsInTimeline: 0,\n      timelineTexts: [\n        'Explain draft handling.',\n+       '调查员  看图 然后 /review first /summarize second 前文。\\n' +\n+         '<passage-comment>\\n' +\n+         '<quote>\\n' +\n+         '发送失败时保留草稿\\n' +\n+         '</quote>\\n' +\n+         '<comment>\\n' +\n+         '关闭应用后还在吗？\\n' +\n+         '</comment>\\n' +\n+         '</passage-comment>\\n' +\n+         '后文。'\n      ]\n    },\n    reloadedView: {\n+     cards: 0,\n-     cards: 1,\n      hostRowsWithComment: 0,\n+     messageRows: 0\n-     inlineImages: 2,\n-     inlineReferences: [\n-       'mac-investigator',\n-       'image:red.png',\n-       'skill:review',\n-       'skill:summarize',\n-       'image:blue.png'\n-     ],\n-     messageRows: 1\n    },\n    retryTimeline: [\n      'Explain draft handling.',\n      '调查员  看图 然后 /review first /summarize second 前文。\\n' +\n        '<passage-comment>\\n' +\n...\n        '后文。',\n+     '调查员  看图 然后 /review first /summarize second 前文。\\n' +\n+       '<passage-comment>\\n' +\n+       '<quote>\\n' +\n+       '发送失败时保留草稿\\n' +\n+       '</quote>\\n' +\n+       '<comment>\\n' +\n+       '关闭应用后还在吗？\\n' +\n+       '</comment>\\n' +\n+       '</passage-comment>\\n' +\n+       '后文。'\n    ],\n    sentView: {\n+     cards: 0,\n-     cards: 1,\n      hostRowsWithComment: 0,\n+     messageRows: 0\n-     inlineImages: 2,\n-     inlineReferences: [\n-       'mac-investigator',\n-       'image:red.png',\n-       'skill:review',\n-       'skill:summarize',\n-       'image:blue.png'\n-     ],\n-     messageRows: 1\n    }\n  }\n"
+  },
+  {
+    "phase": "C-control-host-row",
+    "status": "PASS",
+    "detail": {
+      "order": [
+        "mac-investigator",
+        "image:red.png",
+        "skill:review",
+        "skill:summarize",
+        "image:blue.png"
+      ]
+    },
+    "seconds": 2.372
+  },
+  {
+    "phase": "D-mixed-first-send",
+    "status": "FAIL",
+    "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n    cards: 1,\n+   images: 0,\n+   inline: []\n-   images: 2,\n-   inline: [\n-     'mac-investigator',\n-     'image:red.png',\n-     'skill:review',\n-     'skill:summarize',\n-     'image:blue.png'\n-   ]\n  }\n"
+  }
+]

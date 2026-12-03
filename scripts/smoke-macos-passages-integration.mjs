@@ -762,7 +762,7 @@ try {
       await reply.getByText('x', { exact: true }).hover();
       await reply.getByRole('button', { name: /^(Copy code|复制代码)$/ }).first().click();
       await expect.poll(clipboard).toBe('x');
-      await reply.getByText('if True:', { exact: true }).hover();
+      await reply.getByText('True', { exact: true }).hover(); // one visible Python syntax token
       await reply.getByRole('button', { name: /^(Copy code|复制代码)$/ }).last().click();
       await expect.poll(clipboard).toBe(pythonCode);
       await page.getByTestId('turn-footer').last().getByRole('button', {name: /^(Copy turn|复制回合)$/}).click();
@@ -771,7 +771,7 @@ try {
       await quoteButton('if True:').click();
       const editor = page.getByTestId('passage-comment-editor');
       const preview = editor.getByTestId('passage-comment-preview');
-      await preview.getByText('if True:', { exact:true }).hover();
+      await preview.getByText('True', { exact: true }).hover();
       await preview.getByRole('button', { name: /^(Copy code|复制代码)$/ }).click();
       await expect.poll(clipboard).toBe(pythonCode);
       await shot('I-python-preview');

@@ -188,15 +188,22 @@ async function referenceOrder(root, sent) {
   );
 }
 
-// The sent row's inline images in order: file name and, when the node holds an <img>, whether it loaded.
+// The sent row's inline images in order: file name, whether the thumbnail decoded, and its colour
+// (the two test images are a red and a blue pixel), so a placeholder icon or a wrong image fails.
 async function sentImages(root) {
   return root.getByTestId("sent-inline-image").evaluateAll((nodes) =>
     nodes.map((node) => {
       const img = node.querySelector("img");
-      return {
-        name: /[\w.-]+\.png/.exec(node.textContent ?? "")?.[0] ?? null,
-        loaded: img ? img.complete && img.naturalWidth > 0 : null,
-      };
+      let colour = null;
+      if (img && img.complete && img.naturalWidth > 0) {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext("2d");
+        context.drawImage(img, 0, 0, 1, 1);
+        const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+        colour = r > 150 && g < 100 && b < 100 ? "red" : b > 150 && r < 100 && g < 100 ? "blue" : `rgb(${r},${g},${b})`;
+      }
+      return { name: /[\w.-]+\.png/.exec(node.textContent ?? "")?.[0] ?? null, hasThumbnail: Boolean(img), colour };
     }),
   );
 }
@@ -538,8 +545,7 @@ try {
         cards: await page.getByTestId("passage-message").count(),
         inlineReferences: await referenceOrder(sent, true),
         inlineImages: await sent.getByTestId("sent-inline-image").count(),
-        imageNames: (await sentImages(sent)).map((image) => image.name),
-        undecodedImages: (await sentImages(sent)).filter((image) => image.loaded === false).length,
+        images: await sentImages(sent),
       };
     };
     const sentView = await observe("sent");
@@ -547,7 +553,7 @@ try {
     await expect(composer()).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
     const reloadedView = await observe("reloaded");
     const actual = { afterRefusal, retryTimeline, sentView, reloadedView };
-    const expectedView = { rowsWithComment: 1, visible: true, quoted: true, position: LOC2, cards: 0, inlineReferences: MIXED_ORDER, inlineImages: 2, imageNames: ["red.png", "blue.png"], undecodedImages: 0 };
+    const expectedView = { rowsWithComment: 1, visible: true, quoted: true, position: LOC2, cards: 0, inlineReferences: MIXED_ORDER, inlineImages: 2, images: [{ name: "red.png", hasThumbnail: true, colour: "red" }, { name: "blue.png", hasThumbnail: true, colour: "blue" }] };
     const expected = {
       afterRefusal: { timelineTexts: ["Explain draft handling."], cardsInTimeline: 0 },
       retryTimeline: ["Explain draft handling.", text(last)],
@@ -592,10 +598,10 @@ try {
     await expect(row).toHaveCount(1, { timeout: 30_000 });
     await expect(row).toContainText(ITEM);
     await expect(row).toContainText(`Comment on ${LOC2} of the assistant's reply`);
-    const view = { cards: await page.getByTestId("passage-message").count(), inline: await referenceOrder(row, true), images: await row.getByTestId("sent-inline-image").count() };
+    const view = { cards: await page.getByTestId("passage-message").count(), inline: await referenceOrder(row, true), images: await sentImages(row) };
     await shot("D-mixed-first-send-reloaded");
     await writeFile(path.join(artifacts, "D-view.json"), JSON.stringify(view, null, 2));
-    assert.deepEqual(view, { cards: 0, inline: MIXED_ORDER, images: 2 });
+    assert.deepEqual(view, { cards: 0, inline: MIXED_ORDER, images: [{ name: "red.png", hasThumbnail: true, colour: "red" }, { name: "blue.png", hasThumbnail: true, colour: "blue" }] });
   });
 
   // Controls for the duplicate-history question: no comment, same refusal then manual retry.

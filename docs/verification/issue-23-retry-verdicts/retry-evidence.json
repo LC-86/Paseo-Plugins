@@ -1,0 +1,98 @@
+{
+  "expected": {
+    "seed": "Explain draft handling.",
+    "message": "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。",
+    "imageHashes": [
+      "b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
+      "fce481932ea5d07a91c7991c09fdadb4bf78f9b4cc8f927188384231f9d12679"
+    ],
+    "question": "Continue this session: follow-up J only."
+  },
+  "retryReceipts": [
+    {
+      "sessionId": "9e110de7-9b8a-4e2d-bd59-1c4727f786fc",
+      "clientMessageId": "9083060b-0377-4dc2-b7fe-b2c0eefc9db8",
+      "delivery": "auto",
+      "parts": [
+        {
+          "type": "text",
+          "text": "Explain draft handling."
+        }
+      ]
+    },
+    {
+      "rejected": true,
+      "parts": [
+        {
+          "type": "text"
+        },
+        {
+          "type": "image"
+        },
+        {
+          "type": "image"
+        }
+      ]
+    },
+    {
+      "sessionId": "9e110de7-9b8a-4e2d-bd59-1c4727f786fc",
+      "clientMessageId": "msg_1796300755686_ywph6mz4c",
+      "delivery": "auto",
+      "parts": [
+        {
+          "type": "text",
+          "text": "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。"
+        },
+        {
+          "type": "image",
+          "mimeType": "image/png",
+          "bytes": 69,
+          "sha256": "b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640"
+        },
+        {
+          "type": "image",
+          "mimeType": "image/png",
+          "bytes": 69,
+          "sha256": "fce481932ea5d07a91c7991c09fdadb4bf78f9b4cc8f927188384231f9d12679"
+        }
+      ]
+    }
+  ],
+  "nextReceipts": [
+    {
+      "sessionId": "9e110de7-9b8a-4e2d-bd59-1c4727f786fc",
+      "clientMessageId": "msg_1796300762233_vpuuxsw96",
+      "delivery": "auto",
+      "parts": [
+        {
+          "type": "text",
+          "text": "Continue this session: follow-up J only."
+        }
+      ]
+    }
+  ],
+  "history": {
+    "afterRefusal": [
+      "Explain draft handling.",
+      "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。"
+    ],
+    "afterRetry": [
+      "Explain draft handling.",
+      "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。",
+      "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。"
+    ],
+    "afterReload": [
+      "Explain draft handling.",
+      "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。",
+      "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。"
+    ],
+    "visibleBefore": 2,
+    "visibleAfter": 2
+  },
+  "observations": {
+    "draftAndRetry": "PASS",
+    "historyRead": "PASS",
+    "viewport": "PASS",
+    "continuation": "PASS"
+  }
+}

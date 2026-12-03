@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'scripts/web-regression*.sh'
+      - 'scripts/*macos-passages-integration.mjs'
+      - 'scripts/retry-verdicts.mjs'
+      - 'tests/retry-verdicts.test.mjs'
+      - 'docs/verification/issue-23-retry-verdicts/**.json'
       - '.github/workflows/web-regression-checks.yml'
 permissions:
   contents: read
@@ -15,6 +19,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Check retry verdicts against recorded and counterexample inputs
+        run: node --test tests/retry-verdicts.test.mjs
       - name: Check entry behavior with offline fixtures
         run: bash scripts/web-regression.test.sh
         env:

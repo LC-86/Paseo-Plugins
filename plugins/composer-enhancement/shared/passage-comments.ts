@@ -23,8 +23,8 @@ function children(node: BlockNode): BlockNode[] {
   return result;
 }
 
-// A list marker can end part way through a tab stop. Strip just the container's columns,
-// never trim the code or replace a tab inside the content with spaces.
+// Strip container columns, not characters. Rebase only leading tabs whose width would
+// change at column zero; tabs inside the code/text are not layout padding.
 const nextColumn = (col: number, char: string) => col + (char === "\t" ? 4 - (col % 4) : 1);
 function columns(text: string): number {
   let col = 0;
@@ -42,7 +42,19 @@ function stripMargin(line: string, margin: number, markerLine: boolean): string 
   while (i < line.length && col < margin && (markerLine || line[i] === " " || line[i] === "\t")) {
     col = nextColumn(col, line[i++]);
   }
-  return " ".repeat(Math.max(0, col - margin)) + line.slice(i);
+  const remainder = " ".repeat(Math.max(0, col - margin)) + line.slice(i);
+  if (margin % 4 === 0 || !/^[ \t]*\t/.test(remainder)) return remainder;
+  let offset = 0;
+  return remainder.replace(/^[ \t]+/, (indent) =>
+    [...indent]
+      .map((ch) => {
+        const width = nextColumn(margin + offset, ch) - margin - offset;
+        const sameWidth = nextColumn(offset, ch) - offset === width;
+        offset += width;
+        return sameWidth ? ch : " ".repeat(width);
+      })
+      .join("")
+  );
 }
 
 function markdownSource(text: string) {
@@ -67,27 +79,93 @@ function markdownSource(text: string) {
     const padding = end - col;
     return { markerLine: start, column: col + (padding > 0 && padding <= 4 ? padding : 1) };
   };
-  return { literal, within, afterMarker };
+  // In a selected fence keep significant *literal* leading tabs too. Moving its opening
+  // marker by whole four-column stops preserves MD4C's copied code (including uneven lines)
+  // without putting the list marker in the snapshot. The opening fence stays at columns 0–3.
+  const fenced = (node: BlockNode, margin: Margin) => {
+    if (margin.column % 4 === 0 || !/^[ \t]*\t/m.test(literal(node)))
+      return within(node.from, node.to, margin);
+    const column = columns(text.slice(lineStart(node.from), node.from));
+    const [opening, ...rest] = literal(node).split("\n");
+    const base = column - (column % 4);
+    return [
+      " ".repeat(column % 4) + opening,
+      ...rest.map((line) => stripMargin(line, base, false)),
+    ].join("\n");
+  };
+  return { literal, within, afterMarker, fenced };
+}
+
+function* references(node: BlockNode): Generator<BlockNode> {
+  if (node.name === "LinkReference") yield node;
+  else if (
+    ["Document", "Blockquote", "ListItem", "BulletList", "OrderedList"].includes(node.name)
+  ) {
+    for (const child of children(node)) yield* references(child);
+  }
+}
+
+/** Lezer accepts multiline titles after the destination on the same line, but can end a
+ * definition early when the title *starts* on the next line. Offer it that equivalent spelling
+ * for boundary detection only. Keep only confirmed LinkTitle nodes, never guess from a quote.
+ * All offsets still index the original Markdown, and most replies require only the first parse. */
+function parseDocument(text: string): BlockNode {
+  const root = parseBlocks(text);
+  if (!text.includes("[")) return root;
+  type Join = { start: number; end: number };
+  const candidates: Join[] = [];
+  for (const ref of references(root)) {
+    let next = ref.nextSibling;
+    while (next?.name === "QuoteMark") next = next.nextSibling;
+    if (
+      !next ||
+      !['"', "'", "("].includes(text[next.from]) ||
+      children(ref).some((n) => n.name === "LinkTitle")
+    )
+      continue;
+    if (/^[ \t]*\n[ \t>]*$/.test(text.slice(ref.to, next.from)))
+      candidates.push({ start: ref.to, end: next.from });
+  }
+  if (!candidates.length) return root;
+  const joined = (joins: Join[]) => {
+    const pieces = [];
+    let at = 0;
+    for (const { start, end } of joins) {
+      pieces.push(text.slice(at, start), " ".repeat(end - start));
+      at = end;
+    }
+    return parseBlocks(pieces.join("") + text.slice(at));
+  };
+  const trial = joined(candidates);
+  const titles = new Set<number>();
+  for (const ref of references(trial)) {
+    const title = children(ref).find((n) => n.name === "LinkTitle");
+    if (title) titles.add(title.from);
+  }
+  const valid = candidates.filter((join) => titles.has(join.end));
+  return valid.length === candidates.length ? trial : valid.length ? joined(valid) : root;
 }
 
 /** Reference definitions have document scope, even when the visible block has its own Quote button. */
 function referenceContext(root: BlockNode, literal: (node: BlockNode) => string): string {
   const definitions: string[] = [];
-  function visit(node: BlockNode) {
-    if (node.name === "LinkReference") {
-      const parts = children(node);
-      const label = parts.find((n) => n.name === "LinkLabel");
-      const url = parts.find((n) => n.name === "URL");
-      const title = parts.find((n) => n.name === "LinkTitle");
-      if (label && url)
-        definitions.push(`${literal(label)}: ${literal(url)}${title ? " " + literal(title) : ""}`);
-    } else if (
-      ["Document", "Blockquote", "ListItem", "BulletList", "OrderedList"].includes(node.name)
-    ) {
-      children(node).forEach(visit);
+  for (const ref of references(root)) {
+    const parts = children(ref);
+    const label = parts.find((n) => n.name === "LinkLabel");
+    const url = parts.find((n) => n.name === "URL");
+    const title = parts.find((n) => n.name === "LinkTitle");
+    if (label && url) {
+      // The tree marks quote-container prefixes separately, including inside a multiline title.
+      let titleText = title ? literal(title) : "";
+      if (title)
+        for (const mark of children(title).reverse())
+          if (mark.name === "QuoteMark") {
+            titleText =
+              titleText.slice(0, mark.from - title.from) + titleText.slice(mark.to - title.from);
+          }
+      definitions.push(`${literal(label)}: ${literal(url)}${title ? " " + titleText : ""}`);
     }
   }
-  visit(root);
   return definitions.join("\n");
 }
 
@@ -95,8 +173,8 @@ function referenceContext(root: BlockNode, literal: (node: BlockNode) => string)
  * ordered start, nesting and document references; the saved snapshot is always separate. */
 export function segmentPassages(text: string, phase: "streaming" | "complete"): PassageBlock[] {
   const markdown = text.replace(/\r\n?/g, "\n");
-  const doc = parseBlocks(markdown);
-  const { literal, within, afterMarker } = markdownSource(markdown);
+  const doc = parseDocument(markdown);
+  const { literal, within, afterMarker, fenced } = markdownSource(markdown);
   const definitions = markdown.includes("[") ? referenceContext(doc, literal) : "";
   const display = (s: string) => (definitions && s.includes("[") ? `${definitions}\n\n${s}` : s);
   const growingEnd = phase === "streaming" ? doc.lastChild?.to : undefined;
@@ -148,7 +226,8 @@ export function segmentPassages(text: string, phase: "streaming" | "complete"): 
   function visit(node: BlockNode, margin: Margin, depth: number) {
     if (node.name === "LinkReference") return;
     if (node.name === "OrderedList" || node.name === "BulletList") return listRows(node, depth);
-    const source = within(node.from, node.to, margin);
+    const source =
+      node.name === "FencedCode" ? fenced(node, margin) : within(node.from, node.to, margin);
     const kind =
       node.name === "CodeBlock" || node.name === "FencedCode"
         ? "code"

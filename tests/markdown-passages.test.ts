@@ -40,10 +40,41 @@ test("child items are individually addressable; nested and top-level code keep t
   assert.deepEqual(
     rows.filter((row) => row.kind === "code").map((row) => [row.location.ordinal, row.quote]),
     [
-      [1, "```ts\n\t  f()\n```"],
+      // Keep the opening column too; moving this literal tab to column 0 changes its width.
+      [1, "  ```ts\n  \t  f()\n  ```"],
       [2, "```ts\nlast\n```"],
     ]
   );
+});
+test("a selected fence retains the column of a significant leading tab, including its preview", () => {
+  const original = '  ```py\n  if True:\n  \t  print("a")\n      print("b")\n  ```';
+  const rows = read("- Example\n\n" + original);
+  const code = rows.find((row) => row.kind === "code")!;
+  assert.equal(rows[0].preview, 'Example\n\n```py\nif True:\n    print("a")\n    print("b")\n```');
+  assert.equal(code.source, original);
+  assert.equal(code.preview, original);
+  assert.equal(code.quote, original);
+});
+test("a multiline next-line title belongs to the reference, not the following prose", () => {
+  const rows = read('See [m][m].\n\n[m]: /url\n  "a\n  b"\nKeep me.');
+  assert.deepEqual(
+    rows.map((row) => row.quote),
+    ["See [m][m].", "Keep me."]
+  );
+  assert.match(rows[0].source, /\[m\]: \/url "a\n  b"/);
+  for (const invalid of ['"unclosed', '"a\n  b" extra', '\n"not metadata"']) {
+    assert.match(read("[m]: /url\n" + invalid).at(-1)!.quote!, /"/);
+  }
+});
+test("a malformed title does not suppress a valid one in the same reply", () => {
+  const rows = read(
+    'Read [m] and [n].\n\n[n]: /n\n  "bad\n\n[m]: /m\n  (line one\nline two)\nKeep.'
+  );
+  assert.deepEqual(
+    rows.map((row) => row.quote?.trim()),
+    ["Read [m] and [n].", '"bad', "Keep."]
+  );
+  assert.match(rows[0].source, /\[m\]: \/m \(line one\nline two\)/);
 });
 test("top-level tab-indented code is one intact source snapshot", () => {
   const code = "\tf()\n\n\t  g()";

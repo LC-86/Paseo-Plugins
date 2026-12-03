@@ -731,8 +731,10 @@ try {
   // Test the Markdown *as rendered* and the independent provider input; do not follow the link.
   await phase(markdownEdges, async () => {
     const tabCode = "\tf()\n\n\t  g()";
+    const pythonFence = '  ```py\n  if True:\n  \t  print("a")\n      print("b")\n  ```';
+    const pythonCode = 'if True:\n    print("a")\n    print("b")';
     const source = ["1. First", "1. Second", "1. Read [manual][m]", "", "- A", "  ~~~", "  x", "- B", "", "After", "",
-      "> quote", "# Section", "Body", "", "- Parent", "  - left", "  - right", "", "List finished.", "", tabCode, "", "[m]: https://example.com/manual"].join("\n");
+      "> quote", "# Section", "Body", "", "- Parent", "  - left", "  - right", "", "List finished.", "", tabCode, "", "- Example", "", pythonFence, "", "[m]: https://example.com/manual", '  "first title line', '  second title line"', 'Keep this paragraph.'].join("\n");
     await writeFile(REPLY_FILE, source);
     try {
       const { agentId } = await makeAgent("Markdown source boundaries");
@@ -744,6 +746,9 @@ try {
       assert.deepEqual(numbers, [1, 2, 3]);
       const link = reply.getByRole('link', { name: 'manual', exact: true });
       await expect(link).toHaveAttribute('href', 'https://example.com/manual');
+      await expect(link).toHaveAttribute('title', 'first title line\nsecond title line');
+      await expect(reply).not.toContainText('first title line');
+      await expect(quoteButton('Keep this paragraph.')).toHaveCount(1);
       await expect(reply.getByText('right', {exact:true})).toHaveCount(1);
       await expect(quoteButton('Body')).toHaveCount(1);
       // Keyboard and hover reveal the button on the actual passage, not a detached picker.
@@ -757,13 +762,26 @@ try {
       await reply.getByText('x', { exact: true }).hover();
       await reply.getByRole('button', { name: /^(Copy code|复制代码)$/ }).first().click();
       await expect.poll(clipboard).toBe('x');
+      await reply.getByText('if True:', { exact: true }).hover();
+      await reply.getByRole('button', { name: /^(Copy code|复制代码)$/ }).last().click();
+      await expect.poll(clipboard).toBe(pythonCode);
       await page.getByTestId('turn-footer').last().getByRole('button', {name: /^(Copy turn|复制回合)$/}).click();
       await expect.poll(clipboard).toBe(source);
+      await quoteButton('if True:').hover();
+      await quoteButton('if True:').click();
+      const editor = page.getByTestId('passage-comment-editor');
+      const preview = editor.getByTestId('passage-comment-preview');
+      await preview.getByText('if True:', { exact:true }).hover();
+      await preview.getByRole('button', { name: /^(Copy code|复制代码)$/ }).click();
+      await expect.poll(clipboard).toBe(pythonCode);
+      await shot('I-python-preview');
+      await editor.getByRole('button', { name: /^(Cancel|取消)$/ }).click();
       const chosen = [
         ['A', 'item 1 of 2 in list 2', 'A\n~~~\nx', 'Only this item?'],
         ['x', 'code block 1', '~~~\nx', 'Where does this fence end?'],
         ['right', 'item 2 of 2 in list 4, under "Section"', 'right', 'Only this child?'],
         ['f()', 'code block 2, under "Section"', tabCode, 'Are both tabs preserved?'],
+        ['if True:', 'code block 3, under "Section"', pythonFence, 'Are both print calls at the same indentation?'],
       ];
       await composer().click();
       await page.keyboard.insertText(BEFORE + AFTER);
@@ -781,7 +799,7 @@ try {
       await expect.poll(() => admitted().map(text), {timeout:30_000}).toEqual(['Explain draft handling.', expected]);
       await agentFixture('wait', { agentId });
       assert.deepEqual(await agentFixture('received', {agentId}), ['Explain draft handling.', expected]);
-      return { numbers, copiedCode: 'x', copiedTurnExactly: true, annotatedAdmissions: 1, selections: chosen.length };
+      return { numbers, copiedCode: 'x', pythonCopiedFromReplyAndPreview: pythonCode, linkTitle: await link.getAttribute('title'), copiedTurnExactly: true, annotatedAdmissions: 1, selections: chosen.length };
     } finally {
       await writeFile(REPLY_FILE, REPLY);
     }

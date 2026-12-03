@@ -19,7 +19,9 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
-const [, , appPath, hostCheckout, pluginSource, recorderSource] = process.argv;
+const [, , appPath, hostCheckout, pluginSource, recorderSource, focus] = process.argv;
+assert.ok(!focus || focus === "--reverse-mixed-only");
+const reverseMixed = "G-reverse-identical-mixed";
 const artifacts = process.env.AI_TEST_ARTIFACTS;
 assert.ok(appPath && hostCheckout && pluginSource && recorderSource && artifacts);
 const { chromium, expect } = createRequire(path.join(path.resolve(hostCheckout), "package.json"))(
@@ -358,6 +360,7 @@ async function buildMixedDraft() {
 const MIXED_ORDER = ["mac-investigator", "image:red.png", "skill:review", "skill:summarize", "image:blue.png"];
 
 async function phase(name, body) {
+  if (focus && name !== reverseMixed) return;
   phaseStart = recordedPrompts().length;
   const started = Date.now();
   try {
@@ -448,6 +451,77 @@ try {
     await check("reloaded");
     assert.equal(admitted().length, 2);
     return { receivedAtProvider: admitted().map(text).length };
+  });
+
+  // Two indistinguishable quotes. Only the source locations distinguish the two questions.
+  await phase(reverseMixed, async () => {
+    const { agentId } = await makeAgent("Reverse-order passage comments");
+    const cleanup = "这一步也会保留图片吗？";
+    const retry = "可以隔多久再试？";
+    const firstSaved = group(LOC2, ITEM, cleanup);
+    const both = firstSaved + group(LOC1, ITEM, retry);
+    const seed = "Explain draft handling.";
+    const expected = `调查员  看图 然后 /review first /summarize second ${BEFORE}${both}${AFTER}`;
+    const reply = page.getByTestId("passage-reply").first();
+    const matched = reply.getByRole("listitem").filter({ hasText: ITEM });
+    await expect(matched).toHaveCount(2);
+    await buildMixedDraft();
+    const base = await snapshot();
+    assert.deepEqual(base.order, MIXED_ORDER);
+    assert.equal(base.previews, 2);
+    const withGroups = groups => ({ ...base, text: base.text.replace(`${BEFORE}${AFTER}`, `${BEFORE}${groups}${AFTER}`) });
+    assert.ok(base.text.endsWith(`${BEFORE}${AFTER}`));
+    await comment(quoteButton(ITEM, 1), "cleanup", cleanup);
+    await expect.poll(snapshot).toEqual(withGroups(firstSaved));
+    await comment(quoteButton(ITEM, 0), "retry", retry);
+    await expect.poll(snapshot).toEqual(withGroups(both));
+    assert.deepEqual(prompts().map(text), [seed], "saving both comments did not send");
+    await shot("G-draft");
+    await composer().focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => admitted().map(text), { timeout: 30_000 }).toEqual([seed, expected]);
+    await agentFixture("wait", { agentId });
+    const [, received] = admitted();
+    assert.deepEqual(images(received), [sha(RED), sha(BLUE)]);
+    const history = await agentFixture("userRows", { agentId });
+    assert.deepEqual(history.map(row => row.text), [seed, expected]);
+    const ids = [history[1].messageId, history[1].clientMessageId].filter(Boolean);
+    assert.ok(ids.length);
+    const selector = await page.evaluate(ids => [...new Set(ids)].map(id => `[data-message-id="${CSS.escape(id)}"]`).join(","), ids);
+    const view = async (stage) => {
+      const row = page.locator(selector).getByTestId("user-message");
+      await expect(row).toHaveCount(1, { timeout: 30_000 });
+      await row.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(row).toBeInViewport({ ratio: 1 });
+      const rowText = await row.innerText();
+      const normalize = s => s.replace(/\s+/g, " ").trim();
+      assert.ok(normalize(rowText).includes(normalize(`${BEFORE}${both}${AFTER}`)), "both visible source/quote/question groups stay paired in reverse source order");
+      assert.equal(rowText.split(ITEM).length - 1, 2);
+      const order = await referenceOrder(row, true);
+      assert.deepEqual(order, MIXED_ORDER);
+      const thumbs = row.getByTestId("sent-inline-image").locator("img");
+      await expect(thumbs).toHaveCount(2);
+      for (const img of await thumbs.all()) await expect(img).toBeInViewport({ ratio: 1 });
+      await expect.poll(async () => (await sentImages(row)).map(i => i.colour)).toEqual(["red", "blue"]);
+      const centers = await thumbs.evaluateAll(imgs => imgs.map(img => {
+        const r = img.getBoundingClientRect();
+        return [Math.floor(r.x + r.width / 2), Math.floor(r.y + r.height / 2)];
+      }));
+      const file = `G-${stage}.png`;
+      const screen = await page.screenshot({ path: path.join(artifacts, file), scale: "css" });
+      return { stage, file, sha256: createHash("sha256").update(screen).digest("hex"), centers, order, rowText,
+        messageId: await row.evaluate(el => el.closest("[data-message-id]").dataset.messageId),
+        documentTimeOrigin: await page.evaluate(() => performance.timeOrigin) };
+    };
+    const sent = await view("sent");
+    await page.reload();
+    const reloaded = await view("reloaded");
+    assert.ok(reloaded.documentTimeOrigin > sent.documentTimeOrigin);
+    assert.equal(reloaded.messageId, sent.messageId);
+    assert.deepEqual(await agentFixture("received", { agentId }), [seed, expected]);
+    assert.equal(prompts().length, 2, "one seed and one user send in total");
+    await writeFile(path.join(artifacts, "G-evidence.json"), JSON.stringify({ expected, history, sent, reloaded }, null, 2));
+    return { annotatedMessagesAccepted: 1, pairedLocations: [LOC2, LOC1], messageId: sent.messageId };
   });
 
   await phase("B-mixed-retry", async () => {

@@ -1,5 +1,5 @@
 diff --git a/packages/desktop/bin/paseo b/packages/desktop/bin/paseo
-index 957280d..7ae6798 100755
+index 957280d..aae22fb 100755
 --- a/packages/desktop/bin/paseo
 +++ b/packages/desktop/bin/paseo
 @@ -21,14 +21,14 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)
@@ -25,9 +25,9 @@ index 957280d..7ae6798 100755
  
 -exec env ELECTRON_RUN_AS_NODE=1 PASEO_NODE_ENV=production PASEO_CLI="${SCRIPT_PATH}" "${APP_EXECUTABLE}" --disable-warning=DEP0040 "${RUNNER_PATH}" node-script "${CLI_ENTRYPOINT}" "$@"
 +TRIAL_HOME="${HOME}/Library/Application Support/Paseo Composer Trial/paseo-home"
-+exec env -u PASEO_HOST PASEO_HOME="${TRIAL_HOME}" PASEO_LISTEN=127.0.0.1:0 PASEO_RELAY_ENABLED=false ELECTRON_RUN_AS_NODE=1 PASEO_NODE_ENV=production PASEO_CLI="${SCRIPT_PATH}" "${APP_EXECUTABLE}" --disable-warning=DEP0040 "${RUNNER_PATH}" node-script "${CLI_ENTRYPOINT}" "$@"
++exec env -u PASEO_HOST PASEO_HOME="${TRIAL_HOME}" PASEO_LISTEN=127.0.0.1:0 PASEO_RELAY_ENABLED=false PASEO_COMPOSER_TRIAL_CLI=1 ELECTRON_RUN_AS_NODE=1 PASEO_NODE_ENV=production PASEO_CLI="${SCRIPT_PATH}" "${APP_EXECUTABLE}" --disable-warning=DEP0040 "${RUNNER_PATH}" node-script "${CLI_ENTRYPOINT}" "$@"
 diff --git a/packages/desktop/electron-builder.yml b/packages/desktop/electron-builder.yml
-index 8634d1f..7d55da7 100644
+index 057fd4a..33286b9 100644
 --- a/packages/desktop/electron-builder.yml
 +++ b/packages/desktop/electron-builder.yml
 @@ -1,13 +1,8 @@
@@ -47,7 +47,15 @@ index 8634d1f..7d55da7 100644
  directories:
    output: release
  files:
-@@ -35,20 +30,17 @@ extraResources:
+@@ -26,6 +21,7 @@ files:
+   - "!node_modules/@getpaseo/*/test-results/**"
+ asarUnpack:
+   - dist/daemon/node-entrypoint-runner.js
++  - dist/daemon/trial-config.js
+   - node_modules/@getpaseo/server/dist/server/terminal/shell-integration/**/*
+ extraResources:
+   # Preserve physical compiler inputs, including .d.ts files omitted from packaged node_modules.
+@@ -35,21 +31,17 @@ extraResources:
      to: app-dist
    - from: assets/editor-targets
      to: editor-target-icons
@@ -59,11 +67,13 @@ index 8634d1f..7d55da7 100644
    artifactName: "Paseo-${version}-${arch}.${ext}"
    minimumSystemVersion: "13.0.0"
    category: public.app-category.developer-tools
-   icon: assets/icon.icns
+-  # An Icon Composer document, compiled by Xcode's actool (26 or later) at build time.
+-  icon: assets/icon.icon
 -  hardenedRuntime: true
 -  notarize: true
 -  entitlements: build/entitlements.mac.plist
 -  entitlementsInherit: build/entitlements.mac.inherit.plist
++  icon: assets/icon.icns
 +  identity: "-"
 +  hardenedRuntime: false
 +  notarize: false
@@ -95,8 +105,27 @@ index 9826a6a..d33a406 100644
        : path.join(appOutDir, "resources");
  
    const nodeModules = path.join(resourcesDir, "app.asar.unpacked", "node_modules");
+diff --git a/packages/desktop/src/daemon/daemon-manager.test.ts b/packages/desktop/src/daemon/daemon-manager.test.ts
+index 420b815..a988f13 100644
+--- a/packages/desktop/src/daemon/daemon-manager.test.ts
++++ b/packages/desktop/src/daemon/daemon-manager.test.ts
+@@ -156,6 +156,14 @@ describe("daemon-manager commands", () => {
+     });
+   });
+ 
++  it("reports the trial's global CLI install action as unavailable", () => {
++    const handlers = createDaemonCommandHandlers();
++    expect(handlers.get_cli_install_status()).toEqual({ available: false, installed: false });
++    expect(() => handlers.install_cli()).toThrow(
++      "Use the CLI bundled inside Paseo Composer Trial.",
++    );
++  });
++
+   it("reports a stopped daemon without launching the CLI when no local daemon runs", async () => {
+     mkdirSync(mocks.paseoHome);
+     writeFileSync(path.join(mocks.paseoHome, "server-id"), "srv_existing\n");
 diff --git a/packages/desktop/src/daemon/daemon-manager.ts b/packages/desktop/src/daemon/daemon-manager.ts
-index 53bada4..d5041d9 100644
+index d0441be..9ca671a 100644
 --- a/packages/desktop/src/daemon/daemon-manager.ts
 +++ b/packages/desktop/src/daemon/daemon-manager.ts
 @@ -26,12 +26,7 @@ import {
@@ -113,7 +142,7 @@ index 53bada4..d5041d9 100644
  import {
    openLocalTransportSession,
    sendLocalTransportMessage,
-@@ -569,9 +564,11 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
+@@ -575,9 +570,11 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
        );
      },
      get_local_daemon_version: () => getLocalDaemonVersion(),
@@ -123,13 +152,13 @@ index 53bada4..d5041d9 100644
 +    install_cli: () => {
 +      throw new Error("Use the CLI bundled inside Paseo Composer Trial.");
 +    },
-+    uninstall_cli: () => ({ installed: false }),
-+    get_cli_install_status: () => ({ installed: false }),
++    uninstall_cli: () => ({ available: false, installed: false }),
++    get_cli_install_status: () => ({ available: false, installed: false }),
      read_legacy_skill_selection: () => readLegacySkillSelection(),
      delete_legacy_skill_selection: () => deleteLegacySkillSelection(),
    };
 diff --git a/packages/desktop/src/daemon/desktop-packaging.test.ts b/packages/desktop/src/daemon/desktop-packaging.test.ts
-index f38e679..50ee077 100644
+index f38e679..942a510 100644
 --- a/packages/desktop/src/daemon/desktop-packaging.test.ts
 +++ b/packages/desktop/src/daemon/desktop-packaging.test.ts
 @@ -8,12 +8,13 @@ import {
@@ -170,15 +199,16 @@ index f38e679..50ee077 100644
    );
  
    mkdirSync(dirname(shimPath), { recursive: true });
-@@ -53,6 +54,7 @@ function createFakeMacBundle(options: { includeHelper: boolean }): {
+@@ -53,6 +54,8 @@ function createFakeMacBundle(options: { includeHelper: boolean }): {
        [
          "#!/bin/sh",
          'printf "helper env=%s/%s cli=%s\\n" "$ELECTRON_RUN_AS_NODE" "$PASEO_NODE_ENV" "$PASEO_CLI"',
 +        'printf "home=%s host=%s\\n" "$PASEO_HOME" "$PASEO_HOST"',
++        'printf "trial-cli=%s\\n" "$PASEO_COMPOSER_TRIAL_CLI"',
          'printf "args=%s\\n" "$*"',
          "",
        ].join("\n"),
-@@ -119,11 +121,12 @@ describe("desktop packaging", () => {
+@@ -119,11 +122,12 @@ describe("desktop packaging", () => {
      expect(runtimeTrace).toContain('"packages/server/dist/server/skills/**"');
    });
  
@@ -194,7 +224,7 @@ index f38e679..50ee077 100644
    });
  
    // electron-builder packs production dependencies declared in package.json into
-@@ -148,10 +151,15 @@ describe("desktop packaging", () => {
+@@ -148,10 +152,16 @@ describe("desktop packaging", () => {
  
      const bundle = createFakeMacBundle({ includeHelper: true });
      try {
@@ -208,10 +238,11 @@ index f38e679..50ee077 100644
        expect(result.stdout).toContain(`helper env=1/production cli=${bundle.shimPath}`);
 +      const trialHome = join(homedir(), "Library/Application Support", appName, "paseo-home");
 +      expect(result.stdout).toContain(`home=${trialHome} host=\n`);
++      expect(result.stdout).toContain("trial-cli=1\n");
        expect(result.stdout).toContain("node-entrypoint-runner.js");
        expect(result.stdout).toContain("node-script");
        expect(result.stdout).toContain("@getpaseo/cli/dist/index.js");
-@@ -170,7 +178,7 @@ describe("desktop packaging", () => {
+@@ -170,7 +180,7 @@ describe("desktop packaging", () => {
        const result = spawnSync(bundle.shimPath, ["--version"], { encoding: "utf8" });
  
        expect(result.status).toBe(1);
@@ -220,6 +251,111 @@ index f38e679..50ee077 100644
        expect(result.stdout).not.toContain("main-executable");
      } finally {
        rmSync(bundle.root, { recursive: true, force: true });
+diff --git a/packages/desktop/src/daemon/node-entrypoint-runner.test.ts b/packages/desktop/src/daemon/node-entrypoint-runner.test.ts
+index 9e505c9..9b26da1 100644
+--- a/packages/desktop/src/daemon/node-entrypoint-runner.test.ts
++++ b/packages/desktop/src/daemon/node-entrypoint-runner.test.ts
+@@ -1,7 +1,7 @@
+-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import path from "node:path";
+-import { describe, expect, it } from "vitest";
++import { describe, expect, it, vi } from "vitest";
+ import { main } from "./node-entrypoint-runner";
+ 
+ declare global {
+@@ -16,6 +16,40 @@ declare global {
+ }
+ 
+ describe("node-entrypoint-runner", () => {
++  it("initializes fresh trial defaults before the bundled CLI loads", async () => {
++    const originalArgv = process.argv;
++    const fixtureDir = mkdtempSync(path.join(tmpdir(), "paseo-trial-node-entrypoint-"));
++    const fixturePath = path.join(fixtureDir, "fixture.mjs");
++    const trialHome = path.join(fixtureDir, "paseo-home");
++    const configPath = path.join(trialHome, "config.json");
++    writeFileSync(
++      fixturePath,
++      `import { readFileSync } from "node:fs";
++JSON.parse(readFileSync(${JSON.stringify(configPath)}, "utf8"));
++`,
++    );
++    vi.stubEnv("PASEO_HOME", trialHome);
++    vi.stubEnv("PASEO_COMPOSER_TRIAL_CLI", "1");
++    process.argv = ["Paseo", "runner", "node-script", fixturePath, "daemon", "start"];
++    try {
++      await main();
++      expect(JSON.parse(readFileSync(configPath, "utf8"))).toEqual({
++        daemon: { listen: "127.0.0.1:0", relay: { enabled: false } },
++      });
++
++      const existingConfig = '{"daemon":{"listen":"127.0.0.1:8777"}}\n';
++      writeFileSync(configPath, existingConfig);
++      vi.stubEnv("PASEO_COMPOSER_TRIAL_CLI", "1");
++      process.argv = ["Paseo", "runner", "node-script", fixturePath, "daemon", "start"];
++      await main();
++      expect(readFileSync(configPath, "utf8")).toBe(existingConfig);
++    } finally {
++      process.argv = originalArgv;
++      vi.unstubAllEnvs();
++      rmSync(fixtureDir, { recursive: true, force: true });
++    }
++  });
++
+   it("preserves Electron node-mode env before loading the target entrypoint", async () => {
+     const originalArgv = process.argv;
+     const originalRunAsNode = process.env.ELECTRON_RUN_AS_NODE;
+diff --git a/packages/desktop/src/daemon/node-entrypoint-runner.ts b/packages/desktop/src/daemon/node-entrypoint-runner.ts
+index dae4507..aa9052e 100644
+--- a/packages/desktop/src/daemon/node-entrypoint-runner.ts
++++ b/packages/desktop/src/daemon/node-entrypoint-runner.ts
+@@ -1,4 +1,5 @@
+ import { pathToFileURL } from "node:url";
++import { initializeTrialDaemonConfig } from "./trial-config.js";
+ 
+ export async function main(): Promise<void> {
+   const [argvMode, entryPath, ...args] = process.argv.slice(2);
+@@ -8,6 +9,12 @@ export async function main(): Promise<void> {
+   if (!entryPath) {
+     throw new Error("Missing node entrypoint path.");
+   }
++  if (process.env.PASEO_COMPOSER_TRIAL_CLI === "1") {
++    const trialHome = process.env.PASEO_HOME;
++    if (!trialHome) throw new Error("Missing trial daemon home.");
++    delete process.env.PASEO_COMPOSER_TRIAL_CLI;
++    initializeTrialDaemonConfig(trialHome);
++  }
+ 
+   process.argv =
+     argvMode === "bare"
+diff --git a/packages/desktop/src/daemon/trial-config.ts b/packages/desktop/src/daemon/trial-config.ts
+new file mode 100644
+index 0000000..812735a
+--- /dev/null
++++ b/packages/desktop/src/daemon/trial-config.ts
+@@ -0,0 +1,21 @@
++import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import path from "node:path";
++
++export function initializeTrialDaemonConfig(home: string): void {
++  const configPath = path.join(home, "config.json");
++  if (existsSync(configPath)) return;
++
++  mkdirSync(home, { recursive: true, mode: 0o700 });
++  const temporaryDirectory = mkdtempSync(path.join(home, ".trial-config-"));
++  const temporaryFile = path.join(temporaryDirectory, "config.json");
++  const defaults = { daemon: { listen: "127.0.0.1:0", relay: { enabled: false } } };
++  try {
++    writeFileSync(temporaryFile, JSON.stringify(defaults, null, 2) + "\n", { mode: 0o600 });
++    // GUI and CLI can both start first. Publish the complete file without replacing either one's config.
++    linkSync(temporaryFile, configPath);
++  } catch (error) {
++    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
++  } finally {
++    rmSync(temporaryDirectory, { recursive: true, force: true });
++  }
++}
 diff --git a/packages/desktop/src/features/auto-updater.ts b/packages/desktop/src/features/auto-updater.ts
 index fb949b9..be22210 100644
 --- a/packages/desktop/src/features/auto-updater.ts
@@ -234,7 +370,7 @@ index fb949b9..be22210 100644
    bucket: async (version) => rolloutBucket(await getStagingUserId(), version),
    pacing: appUpdatePacing,
 diff --git a/packages/desktop/src/main.ts b/packages/desktop/src/main.ts
-index 5693cf8..6a85942 100644
+index 7e71aa9..93d97b7 100644
 --- a/packages/desktop/src/main.ts
 +++ b/packages/desktop/src/main.ts
 @@ -5,7 +5,6 @@ process.emitWarning = (() => {}) as typeof process.emitWarning;
@@ -245,17 +381,25 @@ index 5693cf8..6a85942 100644
  
  import { inheritLoginShellEnv } from "./login-shell-env.js";
  
-@@ -13,8 +12,7 @@ import path from "node:path";
+@@ -14,8 +13,7 @@ import path from "node:path";
  import { randomBytes, randomUUID } from "node:crypto";
  import { hostname } from "node:os";
  import { pathToFileURL } from "node:url";
 -import { existsSync } from "node:fs";
 -import { execFileSync } from "node:child_process";
-+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
++import { existsSync, mkdirSync } from "node:fs";
  import {
    app,
    autoUpdater as electronAutoUpdater,
-@@ -112,7 +110,6 @@ import {
+@@ -33,6 +31,7 @@ import {
+   webContents,
+ } from "electron";
+ import { registerDaemonManager } from "./daemon/daemon-manager.js";
++import { initializeTrialDaemonConfig } from "./daemon/trial-config.js";
+ import { parsePassthroughCliArgsFromArgv, runPassthroughCli } from "./daemon/cli/passthrough.js";
+ import { closeAllTransportSessions } from "./daemon/local-transport.js";
+ import {
+@@ -121,7 +120,6 @@ import {
  import { runDesktopStartup } from "./desktop-startup.js";
  import { registerBrowserAutomationIpc } from "./features/browser-automation/ipc.js";
  import { BrowserKeyboard } from "./features/browser-keyboard/index.js";
@@ -263,7 +407,7 @@ index 5693cf8..6a85942 100644
  import {
    buildAgentDeepLinkRoute,
    parseAgentDeepLink,
-@@ -124,7 +121,7 @@ const DEV_SERVER_URL = process.env.EXPO_DEV_URL ?? "http://localhost:8081";
+@@ -133,7 +131,7 @@ const DEV_SERVER_URL = process.env.EXPO_DEV_URL ?? "http://localhost:8081";
  const APP_SCHEME = "paseo";
  const PASEO_DEBUG = process.env.PASEO_DEBUG === "1";
  const DISABLE_SINGLE_INSTANCE_LOCK = process.env.PASEO_DISABLE_SINGLE_INSTANCE_LOCK === "1";
@@ -272,7 +416,7 @@ index 5693cf8..6a85942 100644
  const DESKTOP_WINDOW_CHROME_MODE = resolveDesktopWindowChromeMode({
    platform: process.platform,
    override: process.env.PASEO_DESKTOP_WINDOW_CONTROLS,
-@@ -144,6 +141,10 @@ const bootstrapComplete = new Promise<void>((resolve) => {
+@@ -153,6 +151,10 @@ const bootstrapComplete = new Promise<void>((resolve) => {
  let bootstrapIsComplete = false;
  
  app.setName(APP_NAME);
@@ -283,7 +427,7 @@ index 5693cf8..6a85942 100644
  log.info("[desktop] app startup", {
    version: app.getVersion(),
    platform: process.platform,
-@@ -299,40 +300,29 @@ function installBrowserWindowOpenHandler(input: {
+@@ -315,43 +317,15 @@ function installBrowserWindowOpenHandler(input: {
    });
  }
  
@@ -295,19 +439,7 @@ index 5693cf8..6a85942 100644
 -  app.setPath("userData", forcedUserDataDir);
 -  log.info("[dev-user-data] forced userData dir:", forcedUserDataDir);
 -} else if (!app.isPackaged) {
-+const trialDaemonHome = path.join(trialProfile, "paseo-home");
-+
-+function applyTrialDaemonEnvironment(): void {
-+  process.env.PASEO_HOME = trialDaemonHome;
-+  delete process.env.PASEO_HOST;
-+}
-+
-+applyTrialDaemonEnvironment();
-+
-+function initializeTrialDaemonConfig(): void {
-+  mkdirSync(trialDaemonHome, { recursive: true, mode: 0o700 });
-+  const config = { daemon: { listen: "127.0.0.1:0", relay: { enabled: false } } };
-   try {
+-  try {
 -    const topLevel = execFileSync("git", ["rev-parse", "--show-toplevel"], {
 -      encoding: "utf-8",
 -      timeout: 3000,
@@ -323,14 +455,7 @@ index 5693cf8..6a85942 100644
 -        timeout: 3000,
 -        windowsHide: true,
 -      }).trim(),
-+    writeFileSync(
-+      path.join(trialDaemonHome, "config.json"),
-+      JSON.stringify(config, null, 2) + "\n",
-+      {
-+        flag: "wx",
-+        mode: 0o600,
-+      },
-     );
+-    );
 -    const isWorktree = path.resolve(topLevel, ".git") !== commonDir;
 -    if (isWorktree) {
 -      app.setPath("userData", path.join(app.getPath("appData"), `Paseo-${devWorktreeName}`));
@@ -340,12 +465,20 @@ index 5693cf8..6a85942 100644
 -    }
 -  } catch {
 -    devWorktreeName = null;
-+  } catch (error) {
-+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-   }
+-  }
++const trialDaemonHome = path.join(trialProfile, "paseo-home");
++
++function applyTrialDaemonEnvironment(): void {
++  process.env.PASEO_HOME = trialDaemonHome;
++  delete process.env.PASEO_HOST;
  }
  
-@@ -710,7 +700,7 @@ async function createWindow(
++applyTrialDaemonEnvironment();
++
+ // Allow users to pass Chromium flags via PASEO_ELECTRON_FLAGS for debugging
+ // rendering issues (e.g. "--disable-gpu --ozone-platform=x11").
+ // Must run before app.whenReady().
+@@ -816,7 +790,7 @@ async function createWindow(
      ? clampWindowStateToWorkAreas(savedWindowState, getWorkAreasPrimaryFirst())
      : null;
  
@@ -354,7 +487,7 @@ index 5693cf8..6a85942 100644
    const browserHostLabel = `${browserHostComputerName} · Window ${++browserHostWindowNumber} (${browserHostSessionCode})`;
    const mainWindow = new BrowserWindow({
      title,
-@@ -749,10 +739,6 @@ async function createWindow(
+@@ -855,10 +829,6 @@ async function createWindow(
      browserKeyboard.detachHost(webContentsId);
    });
  
@@ -365,17 +498,31 @@ index 5693cf8..6a85942 100644
    if (restoredWindowState?.isMaximized) {
      mainWindow.maximize();
    }
-@@ -960,8 +946,8 @@ async function bootstrap(): Promise<void> {
+@@ -1053,6 +1023,7 @@ async function runCliPassthroughIfRequested(): Promise<boolean> {
+   }
+ 
+   try {
++    initializeTrialDaemonConfig(trialDaemonHome);
+     const exitCode = await runPassthroughCli(cliArgs);
+     app.exit(exitCode);
+   } catch (error) {
+@@ -1069,6 +1040,7 @@ async function bootstrap(): Promise<void> {
      return;
    }
  
-+  initializeTrialDaemonConfig();
++  initializeTrialDaemonConfig(trialDaemonHome);
    await app.whenReady();
+   installAppSessionPermissions(session.defaultSession, {
+     trustedOrigin: resolveAppTrustedOrigin({
+@@ -1086,7 +1058,6 @@ async function bootstrap(): Promise<void> {
+   } catch (error) {
+     log.warn("[browser-profile] failed to prune orphaned profile partitions on startup", error);
+   }
 -  void startAppUpdatePacing();
  
    const appDistDir = getAppDistDir();
    protocol.handle(APP_SCHEME, (request) => {
-@@ -1051,7 +1037,10 @@ async function bootstrap(): Promise<void> {
+@@ -1176,7 +1147,10 @@ async function bootstrap(): Promise<void> {
  void runDesktopStartup({
    hasPendingGuiLaunchRequest: Boolean(pendingOpenProjectPath || pendingAgentNavigation),
    runCliPassthroughIfRequested,
@@ -387,7 +534,7 @@ index 5693cf8..6a85942 100644
    bootstrapGui: bootstrap,
  }).catch((error) => {
    const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
-@@ -1080,22 +1069,7 @@ const quitLifecycle = createQuitLifecycle({
+@@ -1205,22 +1179,7 @@ const quitLifecycle = createQuitLifecycle({
        stopDaemon: () => stopDesktopDaemonViaCli("quit"),
        showShutdownFeedback: showDaemonShutdownDialog,
      }),

@@ -1,0 +1,38 @@
+[
+  {
+    "cwd": "/var/folders/k8/90mlkv452jd3mdbrvkd5lwdm0000gn/T/paseo-passages-integration-M8bb7R/project-1",
+    "sessionId": "e531f8f8-fcdf-42a0-af1e-78e9abfc2ffb",
+    "clientMessageId": "4de72750-ea1e-442d-b154-46ab94f5e3b4",
+    "delivery": "auto",
+    "parts": [
+      {
+        "type": "text",
+        "text": "Explain draft handling."
+      }
+    ]
+  },
+  {
+    "cwd": "/var/folders/k8/90mlkv452jd3mdbrvkd5lwdm0000gn/T/paseo-passages-integration-M8bb7R/project-1",
+    "sessionId": "e531f8f8-fcdf-42a0-af1e-78e9abfc2ffb",
+    "clientMessageId": "msg_1796291823090_9wzz4ak4v",
+    "delivery": "auto",
+    "parts": [
+      {
+        "type": "text",
+        "text": "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 这一步也会保留图片吗？\n\nComment on code block 1, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> ```ts\n> function retry(send: () => boolean) {\n>   const attempts = 3;\n>\n>   for (let i = 0; i < attempts; i++) {\n>     if (send()) return true;\n>   }\n>   return false;\n> }\n> ```\n\nMy comment: 空行之后为什么从 0 开始？\n后文。"
+      },
+      {
+        "type": "image",
+        "mimeType": "image/png",
+        "bytes": 69,
+        "sha256": "b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640"
+      },
+      {
+        "type": "image",
+        "mimeType": "image/png",
+        "bytes": 69,
+        "sha256": "fce481932ea5d07a91c7991c09fdadb4bf78f9b4cc8f927188384231f9d12679"
+      }
+    ]
+  }
+]

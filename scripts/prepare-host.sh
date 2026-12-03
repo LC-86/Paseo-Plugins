@@ -15,9 +15,9 @@ fi
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 checkout=$1
 upstream=https://github.com/getpaseo/paseo.git
-revision=57bdc689cc2db3b310e3588cf535137114a317d4
+revision=8c2c5d510379de557721022f5af3c38e27960498
 
-git -c advice.detachedHead=false clone --depth 1 --branch v0.18.1 "$upstream" "$checkout"
+git -c advice.detachedHead=false clone --depth 1 --branch v0.19.0 "$upstream" "$checkout"
 if [[ $(git -C "$checkout" rev-parse HEAD) != "$revision" ]]; then
   echo "Expected Paseo $revision" >&2
   exit 1
@@ -42,3 +42,11 @@ test -f "$plugin/paseo-plugin.json"
 mkdir "$checkout/composer-enhancement-plugin"
 tar -C "$plugin" --exclude=node_modules --exclude=.git -cf - . |
   tar -C "$checkout/composer-enhancement-plugin" -xf -
+
+# Web e2e specs owned by this repository run with the host's own browser suite.
+cp "$repo"/tests/web/*.spec.ts "$checkout/packages/app/e2e/browser/"
+
+# Test-only provider plugin that records the prompt parts it receives (#23); not shipped.
+mkdir "$checkout/prompt-recorder-provider-plugin"
+tar -C "$repo/tests/web-fixtures/prompt-recorder-provider" --exclude=node_modules -cf - . |
+  tar -C "$checkout/prompt-recorder-provider-plugin" -xf -

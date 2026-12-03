@@ -1,0 +1,26 @@
+[
+  {
+    "cwd": "/var/folders/k8/90mlkv452jd3mdbrvkd5lwdm0000gn/T/paseo-passages-integration-yTJSyR/project-7",
+    "sessionId": "f3f1600b-4ac9-4ed7-a01f-84ca62d8fcc2",
+    "clientMessageId": "c279e2e3-9ffb-44a7-bb45-766711a55918",
+    "delivery": "auto",
+    "parts": [
+      {
+        "type": "text",
+        "text": "Explain draft handling."
+      }
+    ]
+  },
+  {
+    "cwd": "/var/folders/k8/90mlkv452jd3mdbrvkd5lwdm0000gn/T/paseo-passages-integration-yTJSyR/project-7",
+    "sessionId": "f3f1600b-4ac9-4ed7-a01f-84ca62d8fcc2",
+    "clientMessageId": "msg_1796295224431_phiyb31lr",
+    "delivery": "auto",
+    "parts": [
+      {
+        "type": "text",
+        "text": "前文。\nComment on item 1 of 2 in list 2 of the assistant's reply. Quoted text:\n> A\n> ~~~\n> x\n\nMy comment: Only this item?\n\nComment on code block 1 of the assistant's reply. Quoted text:\n> ~~~\n> x\n\nMy comment: Where does this fence end?\n\nComment on item 2 of 2 in list 4, under \"Section\" of the assistant's reply. Quoted text:\n> right\n\nMy comment: Only this child?\n\nComment on code block 2, under \"Section\" of the assistant's reply. Quoted text:\n> \tf()\n>\n> \t  g()\n\nMy comment: Are both tabs preserved?\n后文。"
+      }
+    ]
+  }
+]

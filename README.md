@@ -39,6 +39,8 @@ node scripts/macos-evidence.mjs verify references "/path/to/Paseo Composer Trial
 
 大图关闭按钮单独用 `verify lightbox` 检查鼠标点击。常规的 `references` 场景用 Escape 关闭大图。
 
+段落批注用 `verify passages` 检查：在流式回复的第二个列表项上引用、保存到草稿、发送，并核对 Agent 实际收到的文字。被测插件从本仓库源码安装，记录见 [#21 验证记录](docs/verification/issue-21.md)。
+
 ## 日常版
 
 试用版验收通过后，用同一版本的源码构建日常版。

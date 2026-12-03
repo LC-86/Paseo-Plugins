@@ -1,0 +1,20 @@
+{
+  "draftAndRetry": "PASS",
+  "historyRead": "PASS",
+  "viewport": "FAIL",
+  "continuation": "PASS",
+  "admission": {
+    "verdict": "PASS",
+    "accepted": 1
+  },
+  "history": {
+    "verdict": "FAIL",
+    "copies": 2,
+    "knownDuplicate": true
+  },
+  "followupAdmission": {
+    "verdict": "PASS",
+    "accepted": 1
+  },
+  "disposition": "BLOCKED"
+}

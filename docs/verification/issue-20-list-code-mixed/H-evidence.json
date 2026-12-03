@@ -1,0 +1,65 @@
+{
+  "expected": "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 这一步也会保留图片吗？\n\nComment on code block 1, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> ```ts\n> function retry(send: () => boolean) {\n>   const attempts = 3;\n>\n>   for (let i = 0; i < attempts; i++) {\n>     if (send()) return true;\n>   }\n>   return false;\n> }\n> ```\n\nMy comment: 空行之后为什么从 0 开始？\n后文。",
+  "history": [
+    {
+      "messageId": "4de72750-ea1e-442d-b154-46ab94f5e3b4",
+      "clientMessageId": "4de72750-ea1e-442d-b154-46ab94f5e3b4",
+      "text": "Explain draft handling."
+    },
+    {
+      "messageId": "msg_1796291823090_9wzz4ak4v",
+      "clientMessageId": "msg_1796291823090_9wzz4ak4v",
+      "text": "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 这一步也会保留图片吗？\n\nComment on code block 1, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> ```ts\n> function retry(send: () => boolean) {\n>   const attempts = 3;\n>\n>   for (let i = 0; i < attempts; i++) {\n>     if (send()) return true;\n>   }\n>   return false;\n> }\n> ```\n\nMy comment: 空行之后为什么从 0 开始？\n后文。"
+    }
+  ],
+  "sent": {
+    "stage": "sent",
+    "file": "H-sent.png",
+    "sha256": "f24e644980ba18dd878d9d214d5ae8e785a486d2539f69ce50ed6e3724e7a115",
+    "centers": [
+      [
+        508,
+        152
+      ],
+      [
+        909,
+        152
+      ]
+    ],
+    "order": [
+      "mac-investigator",
+      "image:red.png",
+      "skill:review",
+      "skill:summarize",
+      "image:blue.png"
+    ],
+    "rowText": "调查员  看图\nred.png\n69 B\n 然后  review first  summarize second \nblue.png\n69 B\n前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 这一步也会保留图片吗？\n\nComment on code block 1, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> ```ts\n> function retry(send: () => boolean) {\n>   const attempts = 3;\n>\n>   for (let i = 0; i < attempts; i++) {\n>     if (send()) return true;\n>   }\n>   return false;\n> }\n> ```\n\nMy comment: 空行之后为什么从 0 开始？\n后文。\nShow less\n5:57 PM",
+    "messageId": "msg_1796291823090_9wzz4ak4v",
+    "documentTimeOrigin": 1796291821071.5
+  },
+  "reloaded": {
+    "stage": "reloaded",
+    "file": "H-reloaded.png",
+    "sha256": "fc43975277bf3cd9d475dc4db4c8785a1d63e7766da03ba6b30a6f48ef08a0db",
+    "centers": [
+      [
+        508,
+        152
+      ],
+      [
+        909,
+        152
+      ]
+    ],
+    "order": [
+      "mac-investigator",
+      "image:red.png",
+      "skill:review",
+      "skill:summarize",
+      "image:blue.png"
+    ],
+    "rowText": "调查员  看图\nred.png\n69 B\n 然后  review first  summarize second \nblue.png\n69 B\n前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 这一步也会保留图片吗？\n\nComment on code block 1, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> ```ts\n> function retry(send: () => boolean) {\n>   const attempts = 3;\n>\n>   for (let i = 0; i < attempts; i++) {\n>     if (send()) return true;\n>   }\n>   return false;\n> }\n> ```\n\nMy comment: 空行之后为什么从 0 开始？\n后文。\nShow less\n5:57 PM",
+    "messageId": "msg_1796291823090_9wzz4ak4v",
+    "documentTimeOrigin": 1796291823821
+  }
+}

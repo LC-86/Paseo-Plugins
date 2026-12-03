@@ -1,0 +1,15 @@
+[
+  {
+    "phase": "G-reverse-identical-mixed",
+    "status": "PASS",
+    "detail": {
+      "annotatedMessagesAccepted": 1,
+      "pairedLocations": [
+        "item 2 of 3 in list 2, under \"Cleanup rules\"",
+        "item 2 of 3 in list 1, under \"Retry rules\""
+      ],
+      "messageId": "msg_1796287856706_9hydelmu3"
+    },
+    "seconds": 4.626
+  }
+]

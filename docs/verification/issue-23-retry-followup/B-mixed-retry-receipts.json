@@ -1,0 +1,52 @@
+[
+  {
+    "cwd": "/var/folders/k8/90mlkv452jd3mdbrvkd5lwdm0000gn/T/paseo-passages-integration-yltkZ2/project-1",
+    "sessionId": "091dd701-ce88-47f8-851a-6ba24f655e2a",
+    "clientMessageId": "99e2d2b5-61a5-4fc6-b380-9ab20ea367c7",
+    "delivery": "auto",
+    "parts": [
+      {
+        "type": "text",
+        "text": "Explain draft handling."
+      }
+    ]
+  },
+  {
+    "rejected": true,
+    "parts": [
+      {
+        "type": "text"
+      },
+      {
+        "type": "image"
+      },
+      {
+        "type": "image"
+      }
+    ]
+  },
+  {
+    "cwd": "/var/folders/k8/90mlkv452jd3mdbrvkd5lwdm0000gn/T/paseo-passages-integration-yltkZ2/project-1",
+    "sessionId": "091dd701-ce88-47f8-851a-6ba24f655e2a",
+    "clientMessageId": "msg_1796298775429_exvtl9d86",
+    "delivery": "auto",
+    "parts": [
+      {
+        "type": "text",
+        "text": "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。"
+      },
+      {
+        "type": "image",
+        "mimeType": "image/png",
+        "bytes": 69,
+        "sha256": "b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640"
+      },
+      {
+        "type": "image",
+        "mimeType": "image/png",
+        "bytes": 69,
+        "sha256": "fce481932ea5d07a91c7991c09fdadb4bf78f9b4cc8f927188384231f9d12679"
+      }
+    ]
+  }
+]

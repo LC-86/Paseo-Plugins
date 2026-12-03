@@ -1,0 +1,21 @@
+{
+  "app": "Paseo.app",
+  "scope": "--retry-followup",
+  "appFingerprint": {
+    "version": "0.18.1",
+    "asarSha256": "a1aeca7e62ea9189c5e1650d3065c584bcdd31af46af020febe8ed395f8e011a",
+    "codeResourcesSha256": "b2ececaa59e5155e1f80fcbd250f2a282469a461f3ba802bdaaa39b71ccd8673",
+    "rendererSha256": "9bcc2f9df9d442b6226c5c96a437bca01309b8b0ddd0ee9edd2dec06bfb01465"
+  },
+  "pluginSha256": "dbdfed370e2946ef35beb5397fe78091f75cbb4c48bdaa2af4cfe19eba178b00",
+  "recorderSha256": "2762e37ae07ff57d25c716deb85caa35bb42814842451e5525a78ddfe0ba35e5",
+  "smokeSha256": "b3159e0075238f336d726c8e80f0fb10ea7edb22ac833247b95659a1b68cff5c",
+  "retryVerdictsSha256": "9b0871b89147052e8edd88460aca6801ac1ed7776c9be12a4f9524e2019992a7",
+  "archiveSha256": "c43a7436cf7cdd22bf8605a2f7309927298c40f699ca9e738286868bac0eda09",
+  "project": {
+    "head": "ca5b391f203dc7a144eb05060373088a9ecc6c4a",
+    "dirty": false
+  },
+  "runId": "20261203-202542-2b05a0",
+  "status": "FAIL"
+}

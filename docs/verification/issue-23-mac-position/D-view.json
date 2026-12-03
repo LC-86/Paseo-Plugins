@@ -1,0 +1,22 @@
+{
+  "cards": 0,
+  "inline": [
+    "mac-investigator",
+    "image:red.png",
+    "skill:review",
+    "skill:summarize",
+    "image:blue.png"
+  ],
+  "images": [
+    {
+      "name": "red.png",
+      "hasThumbnail": true,
+      "colour": "red"
+    },
+    {
+      "name": "blue.png",
+      "hasThumbnail": true,
+      "colour": "blue"
+    }
+  ]
+}

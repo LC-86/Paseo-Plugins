@@ -1,0 +1,86 @@
+[
+  {
+    "phase": "A-plain-two-comments",
+    "status": "PASS",
+    "detail": {
+      "receivedAtProvider": 2
+    },
+    "seconds": 3.983
+  },
+  {
+    "phase": "G-reverse-identical-mixed",
+    "status": "PASS",
+    "detail": {
+      "annotatedMessagesAccepted": 1,
+      "pairedLocations": [
+        "item 2 of 3 in list 2, under \"Cleanup rules\"",
+        "item 2 of 3 in list 1, under \"Retry rules\""
+      ],
+      "messageId": "msg_1796295198556_hxyuyokjg"
+    },
+    "seconds": 4.204
+  },
+  {
+    "phase": "H-list-code-mixed",
+    "status": "PASS",
+    "detail": {
+      "annotatedMessagesAccepted": 1,
+      "pairedLocations": [
+        "item 2 of 3 in list 2, under \"Cleanup rules\"",
+        "code block 1, under \"Cleanup rules\""
+      ],
+      "messageId": "msg_1796295202698_b1esn14nn"
+    },
+    "seconds": 4.086
+  },
+  {
+    "phase": "B-mixed-retry",
+    "status": "FAIL",
+    "error": "no rejected row or duplicate on retry; one history row with quote, comment, images and references\n+ actual - expected\n... Skipped lines\n\n  {\n    afterRefusal: {\n      cardsInTimeline: 0,\n      timelineTexts: [\n        'Explain draft handling.',\n+       '调查员  看图 然后 /review first /summarize second 前文。\\n' +\n+         `Comment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\\n` +\n+         '> 发送失败时保留草稿\\n' +\n+         '\\n' +\n+         'My comment: 关闭应用后还在吗？\\n' +\n+         '后文。'\n      ]\n    },\n    reloadedView: {\n      cards: 0,\n      images: [\n...\n      quoted: true,\n+     rowsWithComment: 2,\n-     rowsWithComment: 1,\n      visible: true\n    },\n    retryTimeline: [\n      'Explain draft handling.',\n      '调查员  看图 然后 /review first /summarize second 前文。\\n' +\n...\n        '后文。',\n+     '调查员  看图 然后 /review first /summarize second 前文。\\n' +\n+       `Comment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\\n` +\n+       '> 发送失败时保留草稿\\n' +\n+       '\\n' +\n+       'My comment: 关闭应用后还在吗？\\n' +\n+       '后文。'\n    ],\n    sentView: {\n      cards: 0,\n      images: [\n        {\n...\n      quoted: true,\n+     rowsWithComment: 2,\n-     rowsWithComment: 1,\n      visible: true\n    }\n  }\n"
+  },
+  {
+    "phase": "C-control-host-row",
+    "status": "PASS",
+    "detail": {
+      "order": [
+        "mac-investigator",
+        "image:red.png",
+        "skill:review",
+        "skill:summarize",
+        "image:blue.png"
+      ]
+    },
+    "seconds": 2.499
+  },
+  {
+    "phase": "D-mixed-first-send",
+    "status": "PASS",
+    "seconds": 3.15
+  },
+  {
+    "phase": "I-markdown-boundaries",
+    "status": "PASS",
+    "detail": {
+      "numbers": [
+        1,
+        2,
+        3
+      ],
+      "copiedCode": "x",
+      "copiedTurnExactly": true,
+      "annotatedAdmissions": 1,
+      "selections": 4
+    },
+    "seconds": 3.059
+  },
+  {
+    "phase": "E-control-mixed-no-comment",
+    "status": "FAIL",
+    "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n    admittedByProvider: 2,\n    afterRefusal: [\n      'Explain draft handling.',\n+     '调查员  看图 然后 /review first /summarize second 前文。后文。'\n    ],\n    retryTimeline: [\n      'Explain draft handling.',\n      '调查员  看图 然后 /review first /summarize second 前文。后文。',\n+     '调查员  看图 然后 /review first /summarize second 前文。后文。'\n    ]\n  }\n"
+  },
+  {
+    "phase": "F-control-plain-text",
+    "status": "FAIL",
+    "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n    admittedByProvider: 2,\n    afterRefusal: [\n      'Explain draft handling.',\n+     'plain retry control'\n    ],\n    retryTimeline: [\n      'Explain draft handling.',\n      'plain retry control',\n+     'plain retry control'\n    ]\n  }\n"
+  }
+]

@@ -1,0 +1,14 @@
+[
+  {
+    "cwd": "/var/folders/k8/90mlkv452jd3mdbrvkd5lwdm0000gn/T/paseo-passages-integration-yltkZ2/project-1",
+    "sessionId": "091dd701-ce88-47f8-851a-6ba24f655e2a",
+    "clientMessageId": "msg_1796298780398_b5wc9sj2h",
+    "delivery": "auto",
+    "parts": [
+      {
+        "type": "text",
+        "text": "Continue this session: follow-up J only."
+      }
+    ]
+  }
+]

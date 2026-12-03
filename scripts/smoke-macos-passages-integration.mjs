@@ -132,14 +132,16 @@ const agentFixture = async (command, input) =>
     ).stdout,
   );
 
-/** Every prompt the recorder provider was given, oldest first. */
-function prompts() {
+/** The recorder log spans all three test conversations. Never erase earlier evidence. */
+let phaseStart = 0;
+function recordedPrompts() {
   if (!existsSync(PROMPT_LOG)) return [];
   return readFileSync(PROMPT_LOG, "utf8")
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line));
 }
+const prompts = () => recordedPrompts().slice(phaseStart);
 const admitted = () => prompts().filter((entry) => !entry.rejected);
 const text = (entry) =>
   entry.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
@@ -331,6 +333,7 @@ async function buildMixedDraft() {
 const MIXED_ORDER = ["mac-investigator", "image:red.png", "skill:review", "skill:summarize", "image:blue.png"];
 
 async function phase(name, body) {
+  phaseStart = recordedPrompts().length;
   const started = Date.now();
   try {
     const detail = await body();
@@ -338,6 +341,9 @@ async function phase(name, body) {
   } catch (error) {
     await shot(`failure-${name}`).catch(() => {});
     results.push({ phase: name, status: "FAIL", error: String(error?.message ?? error).slice(0, 3000) });
+  } finally {
+    await rm(REJECT_FILE, { force: true });
+    await writeFile(path.join(artifacts, `${name}-receipts.json`), JSON.stringify(prompts(), null, 2));
   }
 }
 

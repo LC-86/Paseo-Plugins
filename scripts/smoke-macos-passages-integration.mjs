@@ -727,7 +727,7 @@ try {
   await phase(markdownEdges, async () => {
     const tabCode = "\tf()\n\n\t  g()";
     const source = ["1. First", "1. Second", "1. Read [manual][m]", "", "- A", "  ~~~", "  x", "- B", "", "After", "",
-      "> quote", "# Section", "Body", "", "- Parent", "  - left", "  - right", "", tabCode, "", "[m]: https://example.com/manual"].join("\n");
+      "> quote", "# Section", "Body", "", "- Parent", "  - left", "  - right", "", "List finished.", "", tabCode, "", "[m]: https://example.com/manual"].join("\n");
     await writeFile(REPLY_FILE, source);
     try {
       const { agentId } = await makeAgent("Markdown source boundaries");

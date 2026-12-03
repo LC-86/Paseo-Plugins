@@ -1,0 +1,38 @@
+[
+  {
+    "cwd": "/var/folders/k8/90mlkv452jd3mdbrvkd5lwdm0000gn/T/paseo-passages-integration-pbKn5w/project-1",
+    "sessionId": "4aa910f5-dea6-4cf1-8c0c-f4204bb80518",
+    "clientMessageId": "efd0cd59-3a1f-476a-9c19-20363c5b9e8c",
+    "delivery": "auto",
+    "parts": [
+      {
+        "type": "text",
+        "text": "Explain draft handling."
+      }
+    ]
+  },
+  {
+    "cwd": "/var/folders/k8/90mlkv452jd3mdbrvkd5lwdm0000gn/T/paseo-passages-integration-pbKn5w/project-1",
+    "sessionId": "4aa910f5-dea6-4cf1-8c0c-f4204bb80518",
+    "clientMessageId": "msg_1796287856706_9hydelmu3",
+    "delivery": "auto",
+    "parts": [
+      {
+        "type": "text",
+        "text": "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 这一步也会保留图片吗？\n\nComment on item 2 of 3 in list 1, under \"Retry rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 可以隔多久再试？\n后文。"
+      },
+      {
+        "type": "image",
+        "mimeType": "image/png",
+        "bytes": 69,
+        "sha256": "b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640"
+      },
+      {
+        "type": "image",
+        "mimeType": "image/png",
+        "bytes": 69,
+        "sha256": "fce481932ea5d07a91c7991c09fdadb4bf78f9b4cc8f927188384231f9d12679"
+      }
+    ]
+  }
+]

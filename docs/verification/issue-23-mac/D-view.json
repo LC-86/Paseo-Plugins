@@ -1,0 +1,11 @@
+{
+  "cards": 0,
+  "inline": [
+    "mac-investigator",
+    "image:red.png",
+    "skill:review",
+    "skill:summarize",
+    "image:blue.png"
+  ],
+  "images": 2
+}

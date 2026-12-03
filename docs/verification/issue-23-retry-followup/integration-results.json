@@ -1,0 +1,22 @@
+[
+  {
+    "phase": "B-mixed-retry",
+    "status": "FAIL",
+    "error": "no rejected row or duplicate on retry; one history row with quote, comment, images and references\n+ actual - expected\n... Skipped lines\n\n  {\n    afterRefusal: {\n      cardsInTimeline: 0,\n      timelineTexts: [\n        'Explain draft handling.',\n+       '调查员  看图 然后 /review first /summarize second 前文。\\n' +\n+         `Comment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\\n` +\n+         '> 发送失败时保留草稿\\n' +\n+         '\\n' +\n+         'My comment: 关闭应用后还在吗？\\n' +\n+         '后文。'\n      ]\n    },\n    reloadedView: {\n      cards: 0,\n      images: [\n...\n      quoted: true,\n+     rowsWithComment: 2,\n-     rowsWithComment: 1,\n      visible: true\n    },\n    retryTimeline: [\n      'Explain draft handling.',\n      '调查员  看图 然后 /review first /summarize second 前文。\\n' +\n...\n        '后文。',\n+     '调查员  看图 然后 /review first /summarize second 前文。\\n' +\n+       `Comment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\\n` +\n+       '> 发送失败时保留草稿\\n' +\n+       '\\n' +\n+       'My comment: 关闭应用后还在吗？\\n' +\n+       '后文。'\n    ],\n    sentView: {\n      cards: 0,\n      images: [\n        {\n...\n      quoted: true,\n+     rowsWithComment: 2,\n-     rowsWithComment: 1,\n      visible: true\n    }\n  }\n"
+  },
+  {
+    "phase": "J-followup-after-retry",
+    "status": "PASS",
+    "detail": {
+      "retryCopiesInHistory": 2,
+      "refusalNotice": "[System Error] Rejected by the isolated receiver",
+      "providerRepliesBefore": 2,
+      "providerRepliesAfter": 3,
+      "acceptedFollowups": 1,
+      "input": "Continue this session: follow-up J only.",
+      "answer": "Follow-up J completed by the isolated receiver.",
+      "sameProviderSession": true
+    },
+    "seconds": 1.536
+  }
+]

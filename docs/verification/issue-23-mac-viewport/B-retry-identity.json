@@ -1,0 +1,38 @@
+{
+  "beforeRetry": [
+    {
+      "messageId": "d465a2d1-5efd-4266-a598-b8eee10be05b",
+      "clientMessageId": "d465a2d1-5efd-4266-a598-b8eee10be05b",
+      "text": "Explain draft handling."
+    },
+    {
+      "messageId": "msg_1796287292599_h2elfvb8q",
+      "clientMessageId": "msg_1796287292599_h2elfvb8q",
+      "text": "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。"
+    }
+  ],
+  "afterRetry": [
+    {
+      "messageId": "d465a2d1-5efd-4266-a598-b8eee10be05b",
+      "clientMessageId": "d465a2d1-5efd-4266-a598-b8eee10be05b",
+      "text": "Explain draft handling."
+    },
+    {
+      "messageId": "msg_1796287292599_h2elfvb8q",
+      "clientMessageId": "msg_1796287292599_h2elfvb8q",
+      "text": "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。"
+    },
+    {
+      "messageId": "msg_1796287296252_skqryok3y",
+      "clientMessageId": "msg_1796287296252_skqryok3y",
+      "text": "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。"
+    }
+  ],
+  "newRows": [
+    {
+      "messageId": "msg_1796287296252_skqryok3y",
+      "clientMessageId": "msg_1796287296252_skqryok3y",
+      "text": "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。"
+    }
+  ]
+}

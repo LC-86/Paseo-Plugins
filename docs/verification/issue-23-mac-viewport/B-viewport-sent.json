@@ -1,0 +1,39 @@
+{
+  "stage": "sent",
+  "messageId": "msg_1796287296252_skqryok3y",
+  "documentTimeOrigin": 1796287291588.3,
+  "file": "B-sent-sent.png",
+  "sha256": "1e118e17e3e4bbcf1c1ff2096fc238d182359317bb6e7af5610521ae2c6044f6",
+  "centers": [
+    {
+      "x": 508,
+      "y": 311
+    },
+    {
+      "x": 909,
+      "y": 311
+    }
+  ],
+  "pixels": [
+    [
+      255,
+      0,
+      0,
+      255
+    ],
+    [
+      0,
+      0,
+      255,
+      255
+    ]
+  ],
+  "rowText": "调查员  看图\nred.png\n69 B\n 然后  review first  summarize second \nblue.png\n69 B\n前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。\n4:41 PM",
+  "inline": [
+    "mac-investigator",
+    "image:red.png",
+    "skill:review",
+    "skill:summarize",
+    "image:blue.png"
+  ]
+}

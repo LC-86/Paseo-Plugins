@@ -1,0 +1,100 @@
+{
+  "run_id": "20261203-143636-e06e93",
+  "agent": "paseo-passages-integration",
+  "type": "macos-gui",
+  "status": "FAIL",
+  "started_at": "2026-12-03T14:36:36+0800",
+  "run_dir": "/Users/cuilei/.local/state/ai-test/runs/20261203-143636-e06e93",
+  "cleanup": [
+    {
+      "backend": "utm-vm",
+      "apps_closed": []
+    },
+    {
+      "backend": "utm-vm",
+      "remote_dir_removed": true
+    }
+  ],
+  "command": "ditto -x -k candidate.zip . && npm install --prefer-offline --no-audit --no-fund --no-package-lock @playwright/test@1.58.2 && node smoke-macos-passages-integration.mjs \"$PWD/Paseo.app\" \"$PWD\" \"$PWD/plugin\" \"$PWD/recorder\"",
+  "project": "/var/folders/lb/r7pwx_v1169cry49nqby7pb40000gn/T/paseo-passages-integration-stage-1EFh51",
+  "timeout_s": 1500,
+  "git_sha": null,
+  "git_branch": null,
+  "git_dirty": null,
+  "git_changed_files": null,
+  "backend": "utm-vm",
+  "route_reasons": [
+    "调用方指定 --type macos-gui"
+  ],
+  "locks": [
+    {
+      "name": "vm-gui-desktop",
+      "waited_s": 0.0,
+      "acquired_at": "2026-12-03T14:36:36+0800",
+      "acquired_ts": 1796279796.282048,
+      "recovered_stale_lock": false,
+      "released_ts": 1796279854.7593758
+    }
+  ],
+  "vm": "AI-Test-macOS",
+  "vm_execution": "launchd one-shot job in gui session (Aqua)",
+  "vm_preflight": {
+    "accessibility": true,
+    "screenRecording": true,
+    "locked": false,
+    "loginDone": true,
+    "user": "aitest",
+    "frontmost": "Finder",
+    "session": "Aqua",
+    "responsible": "/Users/aitest/AI-Test-Sandbox/tools/node/node-v24.21.0-darwin-arm64/bin/node"
+  },
+  "host_isolation": {
+    "front_app_before": "访达",
+    "front_app_after": "QuickTime Player",
+    "new_gui_apps_on_host": [],
+    "test_browser_window_on_host": false,
+    "note": "ai-test 自身不在主 Mac 启动任何 GUI 进程；front_app 变化可能来自用户本人操作"
+  },
+  "exit_code": 1,
+  "reason": "测试命令退出码 1",
+  "finished_at": "2026-12-03T14:37:34+0800",
+  "termination_requested": false,
+  "artifacts": [
+    "artifacts/._vm-desktop-after.png",
+    "artifacts/._vm-desktop-before.png",
+    "artifacts/A-draft-two-comments.png",
+    "artifacts/A-plain-two-comments-receipts.json",
+    "artifacts/A-reply.png",
+    "artifacts/A-sent-reloaded.png",
+    "artifacts/A-sent-sent.png",
+    "artifacts/B-ac2-draft-edit.json",
+    "artifacts/B-draft-after-reload.png",
+    "artifacts/B-draft-comment-deleted.png",
+    "artifacts/B-draft-restored-after-edit.png",
+    "artifacts/B-draft-with-comment.png",
+    "artifacts/B-fidelity.json",
+    "artifacts/B-mixed-retry-receipts.json",
+    "artifacts/B-refusal.json",
+    "artifacts/B-restored-after-refusal.png",
+    "artifacts/B-sent-reloaded.png",
+    "artifacts/B-sent-sent.png",
+    "artifacts/C-control-host-row-receipts.json",
+    "artifacts/C-host-row.png",
+    "artifacts/D-mixed-first-send-receipts.json",
+    "artifacts/D-mixed-first-send-reloaded.png",
+    "artifacts/D-view.json",
+    "artifacts/E-control-mixed-no-comment-receipts.json",
+    "artifacts/E-control.json",
+    "artifacts/F-control-plain-text-receipts.json",
+    "artifacts/F-control.json",
+    "artifacts/cancel-compare-item-1796279808708.json",
+    "artifacts/cancel-compare-item-1796279812698.json",
+    "artifacts/failure-B-mixed-retry.png",
+    "artifacts/failure-E-control-mixed-no-comment.png",
+    "artifacts/failure-F-control-plain-text.png",
+    "artifacts/integration-results.json",
+    "artifacts/plugins.json",
+    "artifacts/vm-desktop-after.png",
+    "artifacts/vm-desktop-before.png"
+  ]
+}

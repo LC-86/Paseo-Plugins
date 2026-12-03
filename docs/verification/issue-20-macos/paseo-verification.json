@@ -1,0 +1,19 @@
+{
+  "app": "Paseo.app",
+  "appFingerprint": {
+    "version": "0.18.1",
+    "asarSha256": "a1aeca7e62ea9189c5e1650d3065c584bcdd31af46af020febe8ed395f8e011a",
+    "codeResourcesSha256": "b2ececaa59e5155e1f80fcbd250f2a282469a461f3ba802bdaaa39b71ccd8673",
+    "rendererSha256": "9bcc2f9df9d442b6226c5c96a437bca01309b8b0ddd0ee9edd2dec06bfb01465"
+  },
+  "pluginSha256": "6bd03f30d4ee779427cd399b2766673dc2c74c4cd7164d4726e0395f74c202b6",
+  "recorderSha256": "2762e37ae07ff57d25c716deb85caa35bb42814842451e5525a78ddfe0ba35e5",
+  "smokeSha256": "5f06360caf7bd8e915787b6c082011726c8f90bb6129d95e7e618ce5a60bf582",
+  "archiveSha256": "e150bf10cd2ccd5fb37bbfa3ff92b996bb6327a3fb8249b4c30bbfd4844a185c",
+  "project": {
+    "head": "22e5a4c292fe9e01a5791c7a22a498ac761f98ab",
+    "dirty": false
+  },
+  "runId": "20261203-122643-37c522",
+  "status": "FAIL"
+}

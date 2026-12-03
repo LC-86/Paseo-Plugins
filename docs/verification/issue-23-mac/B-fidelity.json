@@ -1,0 +1,84 @@
+{
+  "actual": {
+    "afterRefusal": {
+      "timelineTexts": [
+        "Explain draft handling.",
+        "调查员  看图 然后 /review first /summarize second 前文。\nComment on a list item of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。"
+      ],
+      "cardsInTimeline": 0
+    },
+    "retryTimeline": [
+      "Explain draft handling.",
+      "调查员  看图 然后 /review first /summarize second 前文。\nComment on a list item of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。",
+      "调查员  看图 然后 /review first /summarize second 前文。\nComment on a list item of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。"
+    ],
+    "sentView": {
+      "rowsWithComment": 2,
+      "visible": true,
+      "quoted": true,
+      "cards": 0,
+      "inlineReferences": [
+        "mac-investigator",
+        "image:red.png",
+        "skill:review",
+        "skill:summarize",
+        "image:blue.png"
+      ],
+      "inlineImages": 2
+    },
+    "reloadedView": {
+      "rowsWithComment": 2,
+      "visible": true,
+      "quoted": true,
+      "cards": 0,
+      "inlineReferences": [
+        "mac-investigator",
+        "image:red.png",
+        "skill:review",
+        "skill:summarize",
+        "image:blue.png"
+      ],
+      "inlineImages": 2
+    }
+  },
+  "expected": {
+    "afterRefusal": {
+      "timelineTexts": [
+        "Explain draft handling."
+      ],
+      "cardsInTimeline": 0
+    },
+    "retryTimeline": [
+      "Explain draft handling.",
+      "调查员  看图 然后 /review first /summarize second 前文。\nComment on a list item of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。"
+    ],
+    "sentView": {
+      "rowsWithComment": 1,
+      "visible": true,
+      "quoted": true,
+      "cards": 0,
+      "inlineReferences": [
+        "mac-investigator",
+        "image:red.png",
+        "skill:review",
+        "skill:summarize",
+        "image:blue.png"
+      ],
+      "inlineImages": 2
+    },
+    "reloadedView": {
+      "rowsWithComment": 1,
+      "visible": true,
+      "quoted": true,
+      "cards": 0,
+      "inlineReferences": [
+        "mac-investigator",
+        "image:red.png",
+        "skill:review",
+        "skill:summarize",
+        "image:blue.png"
+      ],
+      "inlineImages": 2
+    }
+  }
+}

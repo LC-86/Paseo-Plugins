@@ -1,0 +1,12 @@
+{
+  "admittedByProvider": 2,
+  "afterRefusal": [
+    "Explain draft handling.",
+    "plain retry control"
+  ],
+  "retryTimeline": [
+    "Explain draft handling.",
+    "plain retry control",
+    "plain retry control"
+  ]
+}

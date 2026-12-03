@@ -1,0 +1,20 @@
+{
+  "build": {
+    "profile": "trial",
+    "projectCommit": "fc63d901143b444a6a7c3aa928e42ea9cfb86b3d",
+    "upstreamCommit": "57bdc689cc2db3b310e3588cf535137114a317d4",
+    "sourceState": "clean",
+    "bundle": "Paseo Composer Trial.app",
+    "fingerprint": {
+      "rendererSha256": "9bcc2f9df9d442b6226c5c96a437bca01309b8b0ddd0ee9edd2dec06bfb01465",
+      "signatureResourcesSha256": "6f1b93743217917f33507528c31ae3c540ce44146cedb51c4556681e20780ad2",
+      "asarSha256": "5124e3f09dca6256a0c553345e8bccec7c455f31f9bce25ab2370540b3279a09"
+    }
+  },
+  "check": "passages",
+  "archiveSha256": "4b1615699af57d35e5f6b516cc703ad96a57962bec47fe3338ef9c22068e61ba",
+  "pluginSha256": "540f560cf4343b13f54063fa1542d98a0ac47735caec40da610cdf481c95a97f",
+  "smokeSha256": "dac9246d851a4aaed47e4d2ea1cca18770cbce54698afa85851b1c2d506d0474",
+  "runId": "20261201-202441-9a0c6a",
+  "status": "PASS"
+}

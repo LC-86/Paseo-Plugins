@@ -1,0 +1,82 @@
+[
+  {
+    "phase": "B-retry-admission",
+    "status": "PASS",
+    "detail": {
+      "verdict": "PASS",
+      "accepted": 1
+    },
+    "seconds": 10.519
+  },
+  {
+    "phase": "B-history-before-reload",
+    "status": "PASS",
+    "detail": {
+      "timeline": [
+        "Explain draft handling.",
+        "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。",
+        "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n后文。"
+      ],
+      "visibleCopies": 2
+    },
+    "seconds": 0.252
+  },
+  {
+    "phase": "B-retry-viewport",
+    "status": "FAIL",
+    "error": "TEST ONLY: simulate unavailable viewport capture"
+  },
+  {
+    "phase": "B-retry-history",
+    "status": "FAIL",
+    "detail": {
+      "verdict": "FAIL",
+      "copies": 2,
+      "knownDuplicate": true
+    },
+    "seconds": 0.807
+  },
+  {
+    "phase": "B-mixed-retry",
+    "status": "FAIL"
+  },
+  {
+    "phase": "J-followup-after-retry",
+    "status": "PASS",
+    "detail": {
+      "verdict": "PASS",
+      "retryCopiesInHistory": 2,
+      "refusalNotice": "[System Error] Rejected by the isolated receiver",
+      "providerRepliesBefore": 2,
+      "providerRepliesAfter": 3,
+      "acceptedFollowups": 1,
+      "input": "Continue this session: follow-up J only.",
+      "answer": "Follow-up J completed by the isolated receiver."
+    },
+    "seconds": 2.353
+  },
+  {
+    "phase": "retry-summary",
+    "status": "FAIL",
+    "detail": {
+      "draftAndRetry": "PASS",
+      "historyRead": "PASS",
+      "viewport": "FAIL",
+      "continuation": "PASS",
+      "admission": {
+        "verdict": "PASS",
+        "accepted": 1
+      },
+      "history": {
+        "verdict": "FAIL",
+        "copies": 2,
+        "knownDuplicate": true
+      },
+      "followupAdmission": {
+        "verdict": "PASS",
+        "accepted": 1
+      },
+      "disposition": "BLOCKED"
+    }
+  }
+]

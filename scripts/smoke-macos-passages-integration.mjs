@@ -20,8 +20,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const [, , appPath, hostCheckout, pluginSource, recorderSource, focus] = process.argv;
-assert.ok(!focus || focus === "--reverse-mixed-only");
 const reverseMixed = "G-reverse-identical-mixed";
+const mixedCode = "H-list-code-mixed";
+const focusPhases = new Map([["--reverse-mixed-only", reverseMixed], ["--mixed-code-only", mixedCode]]);
+assert.ok(!focus || focusPhases.has(focus));
 const artifacts = process.env.AI_TEST_ARTIFACTS;
 assert.ok(appPath && hostCheckout && pluginSource && recorderSource && artifacts);
 const { chromium, expect } = createRequire(path.join(path.resolve(hostCheckout), "package.json"))(
@@ -360,7 +362,7 @@ async function buildMixedDraft() {
 const MIXED_ORDER = ["mac-investigator", "image:red.png", "skill:review", "skill:summarize", "image:blue.png"];
 
 async function phase(name, body) {
-  if (focus && name !== reverseMixed) return;
+  if (focus && name !== focusPhases.get(focus)) return;
   phaseStart = recordedPrompts().length;
   const started = Date.now();
   try {
@@ -453,13 +455,12 @@ try {
     return { receivedAtProvider: admitted().map(text).length };
   });
 
-  // Two indistinguishable quotes. Only the source locations distinguish the two questions.
-  await phase(reverseMixed, async () => {
-    const { agentId } = await makeAgent("Reverse-order passage comments");
+  // Same mixed draft and send boundary; only the second quote differs between these cases.
+  const twoMixedComments = async ({ prefix, title, second }) => {
+    const { agentId } = await makeAgent(title);
     const cleanup = "这一步也会保留图片吗？";
-    const retry = "可以隔多久再试？";
     const firstSaved = group(LOC2, ITEM, cleanup);
-    const both = firstSaved + group(LOC1, ITEM, retry);
+    const both = firstSaved + group(second.where, second.quote, second.question);
     const seed = "Explain draft handling.";
     const expected = `调查员  看图 然后 /review first /summarize second ${BEFORE}${both}${AFTER}`;
     const reply = page.getByTestId("passage-reply").first();
@@ -473,10 +474,10 @@ try {
     assert.ok(base.text.endsWith(`${BEFORE}${AFTER}`));
     await comment(quoteButton(ITEM, 1), "cleanup", cleanup);
     await expect.poll(snapshot).toEqual(withGroups(firstSaved));
-    await comment(quoteButton(ITEM, 0), "retry", retry);
+    await comment(quoteButton(second.button), "second", second.question);
     await expect.poll(snapshot).toEqual(withGroups(both));
     assert.deepEqual(prompts().map(text), [seed], "saving both comments did not send");
-    await shot("G-draft");
+    await shot(`${prefix}-draft`);
     await composer().focus();
     await page.keyboard.press("Enter");
     await expect.poll(() => admitted().map(text), { timeout: 30_000 }).toEqual([seed, expected]);
@@ -495,8 +496,11 @@ try {
       await expect(row).toBeInViewport({ ratio: 1 });
       const rowText = await row.innerText();
       const normalize = s => s.replace(/\s+/g, " ").trim();
-      assert.ok(normalize(rowText).includes(normalize(`${BEFORE}${both}${AFTER}`)), "both visible source/quote/question groups stay paired in reverse source order");
-      assert.equal(rowText.split(ITEM).length - 1, 2);
+      assert.ok(normalize(rowText).includes(normalize(`${BEFORE}${both}${AFTER}`)), "both visible source/quote/question groups remain paired in draft order");
+      assert.equal(rowText.split(ITEM).length - 1, second.quote === ITEM ? 2 : 1);
+      if (second.quote === FENCE) {
+        assert.ok(rowText.includes(group(LOC_CODE, FENCE, ON_CODE).trim()), "visible code retains its blank line and indentation");
+      }
       const order = await referenceOrder(row, true);
       assert.deepEqual(order, MIXED_ORDER);
       const thumbs = row.getByTestId("sent-inline-image").locator("img");
@@ -507,7 +511,7 @@ try {
         const r = img.getBoundingClientRect();
         return [Math.floor(r.x + r.width / 2), Math.floor(r.y + r.height / 2)];
       }));
-      const file = `G-${stage}.png`;
+      const file = `${prefix}-${stage}.png`;
       const screen = await page.screenshot({ path: path.join(artifacts, file), scale: "css" });
       return { stage, file, sha256: createHash("sha256").update(screen).digest("hex"), centers, order, rowText,
         messageId: await row.evaluate(el => el.closest("[data-message-id]").dataset.messageId),
@@ -520,9 +524,13 @@ try {
     assert.equal(reloaded.messageId, sent.messageId);
     assert.deepEqual(await agentFixture("received", { agentId }), [seed, expected]);
     assert.equal(prompts().length, 2, "one seed and one user send in total");
-    await writeFile(path.join(artifacts, "G-evidence.json"), JSON.stringify({ expected, history, sent, reloaded }, null, 2));
-    return { annotatedMessagesAccepted: 1, pairedLocations: [LOC2, LOC1], messageId: sent.messageId };
-  });
+    await writeFile(path.join(artifacts, `${prefix}-evidence.json`), JSON.stringify({ expected, history, sent, reloaded }, null, 2));
+    return { annotatedMessagesAccepted: 1, pairedLocations: [LOC2, second.where], messageId: sent.messageId };
+  };
+  await phase(reverseMixed, () => twoMixedComments({ prefix: "G", title: "Reverse-order passage comments",
+    second: { button: ITEM, where: LOC1, quote: ITEM, question: "可以隔多久再试？" } }));
+  await phase(mixedCode, () => twoMixedComments({ prefix: "H", title: "List and code in a mixed draft",
+    second: { button: CODE.split("\n")[0], where: LOC_CODE, quote: FENCE, question: ON_CODE } }));
 
   await phase("B-mixed-retry", async () => {
     const { agentId, url } = await makeAgent("Mixed retry");

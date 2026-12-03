@@ -14,8 +14,8 @@ import { fileURLToPath } from "node:url";
 const scripts = path.dirname(fileURLToPath(import.meta.url));
 const app = path.resolve(process.argv[2] ?? "");
 const focus = process.argv[3];
-assert.ok(app.endsWith(".app") && process.argv.length <= 4 && (!focus || focus === "--reverse-mixed-only"),
-  "Usage: verify-macos-passages-integration.mjs <Paseo.app> [--reverse-mixed-only]");
+assert.ok(app.endsWith(".app") && process.argv.length <= 4 && (!focus || ["--reverse-mixed-only", "--mixed-code-only"].includes(focus)),
+  "Usage: verify-macos-passages-integration.mjs <Paseo.app> [--reverse-mixed-only|--mixed-code-only]");
 const sha = async (file) => {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(file)) hash.update(chunk);
@@ -62,7 +62,7 @@ try {
     project: { head: git("rev-parse", "HEAD"), dirty: git("status", "--porcelain", "--", "..") !== "" },
   };
   const install = "npm install --prefer-offline --no-audit --no-fund --no-package-lock @playwright/test@1.58.2";
-  const command = `ditto -x -k candidate.zip . && ${install} && node ${script} "$PWD/${path.basename(app)}" "$PWD" "$PWD/plugin" "$PWD/recorder"${focus ? " --reverse-mixed-only" : ""}`;
+  const command = `ditto -x -k candidate.zip . && ${install} && node ${script} "$PWD/${path.basename(app)}" "$PWD" "$PWD/plugin" "$PWD/recorder"${focus ? ` ${focus}` : ""}`;
   let output = "";
   const child = spawn("ai-test", ["run", "--type", "macos-gui", "--project", stage, "--timeout", "1500", "--agent", "paseo-passages-integration", "--", command], { stdio: ["ignore", "pipe", "inherit"] });
   child.stdout.setEncoding("utf8").on("data", (chunk) => { output += chunk; process.stdout.write(chunk); });

@@ -635,7 +635,12 @@ try {
       await expect(sent).not.toContainText("list 1, under");
       const thumbs = sent.getByTestId("sent-inline-image").locator("img");
       await expect(thumbs).toHaveCount(2);
-      for (const img of await thumbs.all()) await expect(img).toBeInViewport({ ratio: 1 });
+      // A late timeline layout can move the row after the first scroll. Reacquire the very
+      // same persisted row; the screenshot pixel and message-ID checks below still apply.
+      await expect(async () => {
+        await sent.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+        for (const img of await thumbs.all()) await expect(img).toBeInViewport({ ratio: 1, timeout: 700 });
+      }).toPass({ timeout: 6000 });
       await expect.poll(async () => (await sentImages(sent)).map(img => img.colour)).toEqual(["red", "blue"]);
       const centers = await thumbs.evaluateAll(imgs => imgs.map(img => {
         const r = img.getBoundingClientRect();
@@ -760,11 +765,15 @@ try {
         ['right', 'item 2 of 2 in list 4, under "Section"', 'right', 'Only this child?'],
         ['f()', 'code block 2, under "Section"', tabCode, 'Are both tabs preserved?'],
       ];
-      let expected = '';
+      await composer().click();
+      await page.keyboard.insertText(BEFORE + AFTER);
+      for (const _ of AFTER) await page.keyboard.press('ArrowLeft');
+      let expected = BEFORE;
       for (const [label, location, quote, question] of chosen) {
         await comment(quoteButton(label), label, question);
         expected += group(location, quote, question);
       }
+      expected += AFTER;
       await expect.poll(draftText).toBe(expected);
       assert.equal(admitted().length, 1);
       await composer().focus();

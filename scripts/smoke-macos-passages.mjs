@@ -132,10 +132,22 @@ await writeFile(
   agentScript,
   [
     'const { pathToFileURL } = require("node:url");',
-    "const [clientJs, home, command, json] = process.argv.slice(2);",
+    'const path = require("node:path");',
+    "const [packages, home, command, json] = process.argv.slice(2);",
     "(async () => {",
-    "  const { connectToDaemon } = await import(pathToFileURL(clientJs).href);",
-    '  const client = await connectToDaemon({ target: { kind: "instance", home }, timeout: 30000 });',
+    // Paseo 0.19 bundles the CLI; connect the way it does, from the packages the app ships.
+    "  const load = (file) => import(pathToFileURL(path.join(packages, file)).href);",
+    '  const daemonFiles = await load("server/dist/server/server/daemon-files.js");',
+    '  const { createLeanHostClient } = await load("client/dist/node/lean.js");',
+    "  const { listen } = await daemonFiles.waitForDaemonReady(home, { timeoutMs: 30000 });",
+    "  const client = createLeanHostClient(listen, {",
+    '    clientId: "passages-smoke",',
+    '    clientType: "cli",',
+    "    localCredential: () => daemonFiles.readLocalCredentialForTarget(home, listen) ?? undefined,",
+    "    connectTimeoutMs: 30000,",
+    "    reconnect: { enabled: false },",
+    "  });",
+    "  await client.connect();",
     "  const input = JSON.parse(json);",
     "  try {",
     "    let out = null;",
@@ -160,7 +172,7 @@ const agentFixture = async (command, input) =>
         helper,
         [
           agentScript,
-          asarModule("cli", "dist", "utils", "client.js"),
+          asarModule(),
           daemonHome,
           command,
           JSON.stringify(input),
@@ -239,6 +251,11 @@ try {
   await page.getByText(/^(Install from source|从来源安装)$/).click();
   await page.getByTestId("plugin-source-input").fill(path.resolve(pluginSource));
   await page.getByTestId("plugin-install-confirm").click();
+  // Paseo 0.19 asks each app to allow a plugin's unsandboxed code once.
+  const approval = page.getByTestId("plugin-execution-approval");
+  await expect(approval).toBeVisible({ timeout: 30_000 });
+  await approval.getByRole("button", { name: /^(Allow|允许)$/ }).click();
+  await expect(approval).toHaveCount(0);
   await page.getByRole("button", { name: /^(Installed|已安装)/ }).click();
   await expect(page.getByTestId(`plugin-row-${pluginId}`)).toBeVisible({ timeout: 60_000 });
   await expect.poll(async () => (await cli("plugin", "ls", pluginId))[0]?.status).toBe("running");

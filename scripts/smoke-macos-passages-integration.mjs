@@ -121,10 +121,22 @@ await writeFile(
   agentScript,
   [
     'const { pathToFileURL } = require("node:url");',
-    "const [clientJs, home, command, json] = process.argv.slice(2);",
+    'const path = require("node:path");',
+    "const [packages, home, command, json] = process.argv.slice(2);",
     "(async () => {",
-    "  const { connectToDaemon } = await import(pathToFileURL(clientJs).href);",
-    '  const client = await connectToDaemon({ target: { kind: "instance", home }, timeout: 30000 });',
+    // Paseo 0.19 bundles the CLI; connect the way it does, from the packages the app ships.
+    "  const load = (file) => import(pathToFileURL(path.join(packages, file)).href);",
+    '  const daemonFiles = await load("server/dist/server/server/daemon-files.js");',
+    '  const { createLeanHostClient } = await load("client/dist/node/lean.js");',
+    "  const { listen } = await daemonFiles.waitForDaemonReady(home, { timeoutMs: 30000 });",
+    "  const client = createLeanHostClient(listen, {",
+    '    clientId: "passages-smoke",',
+    '    clientType: "cli",',
+    "    localCredential: () => daemonFiles.readLocalCredentialForTarget(home, listen) ?? undefined,",
+    "    connectTimeoutMs: 30000,",
+    "    reconnect: { enabled: false },",
+    "  });",
+    "  await client.connect();",
     "  const input = JSON.parse(json);",
     "  try {",
     "    let out = null;",
@@ -153,7 +165,7 @@ const agentFixture = async (command, input) =>
     (
       await run(
         helper,
-        [agentScript, asarModule("cli", "dist", "utils", "client.js"), daemonHome, command, JSON.stringify(input)],
+        [agentScript, asarModule(), daemonHome, command, JSON.stringify(input)],
         { env: { ...nodeEnv, PASEO_HOME: daemonHome } },
       )
     ).stdout,

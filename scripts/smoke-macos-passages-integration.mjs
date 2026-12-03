@@ -23,7 +23,9 @@ const [, , appPath, hostCheckout, pluginSource, recorderSource, focus] = process
 const reverseMixed = "G-reverse-identical-mixed";
 const mixedCode = "H-list-code-mixed";
 const markdownEdges = "I-markdown-boundaries";
-const focusPhases = new Map([["--reverse-mixed-only", reverseMixed], ["--mixed-code-only", mixedCode], ["--markdown-only", markdownEdges]]);
+const retryPhase = "B-mixed-retry";
+const followupPhase = "J-followup-after-retry";
+const focusPhases = new Map([["--reverse-mixed-only", [reverseMixed]], ["--mixed-code-only", [mixedCode]], ["--markdown-only", [markdownEdges]], ["--retry-followup", [retryPhase, followupPhase]]]);
 assert.ok(!focus || focusPhases.has(focus));
 const artifacts = process.env.AI_TEST_ARTIFACTS;
 assert.ok(appPath && hostCheckout && pluginSource && recorderSource && artifacts);
@@ -128,6 +130,9 @@ await writeFile(
     '    else if (command === "userRows") {',
     '      const { entries } = await client.fetchAgentTimeline(input.agentId, { direction: "tail", limit: 200 });',
     '      out = entries.filter(e => e.item.type === "user_message").map(({item}) => ({ messageId: item.messageId, clientMessageId: item.clientMessageId, text: item.text }));',
+    '    } else if (command === "assistantTexts") {',
+    '      const {entries} = await client.fetchAgentTimeline(input.agentId, {direction:"tail", limit:200});',
+    '      out = entries.map(e => e.item).filter(i => i.type === "assistant_message").map(i => i.text);',
     '    } else if (command === "received") {',
     '      const timeline = await client.fetchAgentTimeline(input.agentId, { direction: "tail", limit: 200 });',
     '      out = timeline.entries.map((entry) => entry.item).filter((item) => item.type === "user_message").map((item) => item.text);',
@@ -363,7 +368,7 @@ async function buildMixedDraft() {
 const MIXED_ORDER = ["mac-investigator", "image:red.png", "skill:review", "skill:summarize", "image:blue.png"];
 
 async function phase(name, body) {
-  if (focus && name !== focusPhases.get(focus)) return;
+  if (focus && !focusPhases.get(focus).includes(name)) return;
   phaseStart = recordedPrompts().length;
   const started = Date.now();
   try {
@@ -539,7 +544,8 @@ try {
   await phase(mixedCode, () => twoMixedComments({ prefix: "H", title: "List and code in a mixed draft",
     second: { button: CODE.split("\n")[0], where: LOC_CODE, quote: FENCE, question: ON_CODE } }));
 
-  await phase("B-mixed-retry", async () => {
+  let retried;
+  await phase(retryPhase, async () => {
     const { agentId, url } = await makeAgent("Mixed retry");
     await buildMixedDraft();
     const base = await snapshot();
@@ -684,8 +690,46 @@ try {
       sentView: expectedView, reloadedView: expectedView,
     };
     await writeFile(path.join(artifacts, "B-fidelity.json"), JSON.stringify({ actual, expected }, null, 2));
+    retried = { agentId, sessionId: last.sessionId, retryMessageId: last.clientMessageId, text: text(last), rows: retryTimeline };
     assert.deepEqual(actual, expected, "no rejected row or duplicate on retry; one history row with quote, comment, images and references");
     return { sentView, reloadedView };
+  });
+
+  // B above keeps the strict history assertion. This independent verdict is about the *next*
+  // turn of that very same conversation, after the UI has refreshed and still shows the history.
+  await phase(followupPhase, async () => {
+    assert.ok(retried, "B must reach the refreshed retry row before checking subsequent execution");
+    const { agentId, sessionId, retryMessageId, rows } = retried;
+    const question = "Continue this session: follow-up J only.";
+    const answer = "Follow-up J completed by the isolated receiver.";
+    const checkReplies = () => agentFixture("assistantTexts", { agentId });
+    const before = await checkReplies();
+    assert.deepEqual(before, [REPLY, REPLY], "seed and accepted retry each produced one reply; refusal produced none");
+    assert.deepEqual(await snapshot(), { text: "", order: [], previews: 0 });
+    await writeFile(REPLY_FILE, answer);
+    try {
+      await composer().click();
+      await page.keyboard.insertText(question);
+      await page.keyboard.press("Enter");
+      await expect.poll(() => admitted().length, { timeout: 30_000 }).toBe(1);
+      await agentFixture("wait", { agentId });
+      const response = page.getByTestId("passage-reply").getByText(answer, { exact: true });
+      await expect(response).toBeVisible();
+      await page.reload();
+      await expect(response).toBeVisible({ timeout: 30_000 });
+      const after = await checkReplies();
+      assert.deepEqual(after, [...before, answer]);
+      assert.deepEqual(await agentFixture("received", { agentId }), [...rows, question]);
+      assert.equal(prompts().length, 1, "no automatic retry, replay or additional submission");
+      const [next] = admitted();
+      assert.equal(next.sessionId, sessionId);
+      assert.notEqual(next.clientMessageId, retryMessageId);
+      assert.deepEqual(next.parts, [{ type: "text", text: question }], "new input only, no text/images from the previous attempt");
+      return { retryCopiesInHistory: rows.filter(t => t === retried.text).length, repliesBefore: before.length,
+        repliesAfter: after.length, acceptedFollowups: 1, input: question, answer, sameProviderSession: true };
+    } finally {
+      await writeFile(REPLY_FILE, REPLY);
+    }
   });
 
   await phase("C-control-host-row", async () => {

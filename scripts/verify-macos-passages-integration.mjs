@@ -14,8 +14,8 @@ import { fileURLToPath } from "node:url";
 const scripts = path.dirname(fileURLToPath(import.meta.url));
 const app = path.resolve(process.argv[2] ?? "");
 const focus = process.argv[3];
-assert.ok(app.endsWith(".app") && process.argv.length <= 4 && (!focus || ["--reverse-mixed-only", "--mixed-code-only", "--markdown-only"].includes(focus)),
-  "Usage: verify-macos-passages-integration.mjs <Paseo.app> [--reverse-mixed-only|--mixed-code-only|--markdown-only]");
+assert.ok(app.endsWith(".app") && process.argv.length <= 4 && (!focus || ["--reverse-mixed-only", "--mixed-code-only", "--markdown-only", "--retry-followup"].includes(focus)),
+  "Usage: verify-macos-passages-integration.mjs <Paseo.app> [--reverse-mixed-only|--mixed-code-only|--markdown-only|--retry-followup]");
 const sha = async (file) => {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(file)) hash.update(chunk);

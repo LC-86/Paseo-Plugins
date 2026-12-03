@@ -29,6 +29,16 @@ const pluginId = "composer-enhancement";
 const pluginSource = path.join(resources, "composer-enhancement-plugin");
 const testPointerClose = process.env.PASEO_TEST_LIGHTBOX_CLOSE === "1";
 const testSentReferences = testPointerClose || process.env.PASEO_TEST_SENT_REFERENCES === "1";
+const fixtureAgentProfiles = [
+  {
+    id: "trial-investigator",
+    name: "代码调查员",
+    provider: "codex",
+    icon: "search",
+    color: "blue",
+  },
+  { id: "trial-reviewer", name: "审核员", provider: "codex", icon: "code", color: "red" },
+];
 
 async function getLocalPort() {
   const socket = createServer();
@@ -121,7 +131,30 @@ try {
   assert.notEqual(coldStart.listen, "127.0.0.1:6768");
   assert.equal((await cli("daemon", "config", "get", "daemon.relay.enabled")).value, false);
   await cli("daemon", "stop");
-  if (testSentReferences) await startReferenceFixtureDaemon();
+  if (testSentReferences) {
+    await startReferenceFixtureDaemon();
+    const saved = await cli(
+      "daemon",
+      "config",
+      "set",
+      "daemon.agentProfiles",
+      JSON.stringify(fixtureAgentProfiles),
+      "--home",
+      daemonHome,
+    );
+    assert.notEqual(saved.applied, false, JSON.stringify(saved));
+    const stored = await cli(
+      "daemon",
+      "config",
+      "get",
+      "daemon.agentProfiles",
+      "--home",
+      daemonHome,
+    );
+    assert.equal(stored.value?.length, 2);
+    assert.equal(stored.value[0].name, "代码调查员");
+    assert.equal(stored.value[1].name, "审核员");
+  }
 
   child = spawn(
     path.resolve(appPath, "Contents/MacOS", appName),
@@ -172,6 +205,10 @@ try {
   await page.getByText(/^(Install from source|从来源安装)$/).click();
   await page.getByTestId("plugin-source-input").fill(pluginSource);
   await page.getByTestId("plugin-install-confirm").click();
+  const approval = page.getByTestId("plugin-execution-approval");
+  await expect(approval).toBeVisible({ timeout: 30_000 });
+  await approval.getByRole("button", { name: /^(Allow|允许)$/ }).click();
+  await expect(approval).toHaveCount(0);
   const installedTab = page.getByRole("button", { name: /^(Installed|已安装)/ });
   await installedTab.click();
   const row = page.getByTestId(`plugin-row-${pluginId}`);
@@ -212,6 +249,7 @@ try {
   const pluginSettingsRoute = page.url();
   const project = path.join(otherHome, "composer-fixture");
   await mkdir(project);
+  await writeFile(path.join(project, "README.md"), "fixture\n");
   await run("git", ["init", "-q", project]);
   await run("git", [
     "-C",
@@ -238,22 +276,6 @@ try {
     : `b64_${Buffer.from(workspaceId).toString("base64url")}`;
   const workspaceUrl = `paseo://app/h/${encodeURIComponent(serverId)}/workspace/${workspaceSegment}`;
   if (testSentReferences) {
-    await cli(
-      "daemon",
-      "config",
-      "set",
-      "daemon.agentProfiles",
-      JSON.stringify([
-        {
-          id: "trial-investigator",
-          name: "代码调查员",
-          provider: "codex",
-          icon: "search",
-          color: "blue",
-        },
-        { id: "trial-reviewer", name: "审核员", provider: "codex", icon: "code", color: "red" },
-      ]),
-    );
     // Advertise one fixture skill while keeping sends and timeline history on the mock daemon.
     await page.routeWebSocket(
       (url) => url.pathname === "/ws",
@@ -306,15 +328,25 @@ try {
   await expect(composer).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
   if (testSentReferences) {
     const composerRoute = page.url();
-    await page.goto(pluginSettingsRoute);
-    await skills.click();
-    await images.click();
-    await expect(skills).not.toBeChecked();
-    await expect(images).not.toBeChecked();
-    await expect(agents).toBeChecked();
+    await page.goto(
+      `paseo://app/settings/hosts/${encodeURIComponent(serverId)}/agent-profiles`,
+    );
+    await expect(page.getByTestId("agent-profiles-section")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("代码调查员", { exact: true })).toBeVisible();
+    await expect(page.getByText("审核员", { exact: true })).toBeVisible();
     await page.goto(composerRoute);
-    await composer.fill("@代码");
-    await page.getByTestId("composer-autocomplete-popover").getByText("代码调查员", { exact: true }).click();
+    await composer.click();
+    await composer.fill("");
+    await page.keyboard.type("@");
+    const menu = page.getByTestId("composer-autocomplete-popover");
+    await expect(menu).toBeVisible({ timeout: 15_000 });
+    await expect(menu.getByText("README.md", { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(
+      menu.getByText("代码调查员", { exact: true }),
+      await menu.innerText(),
+    ).toBeVisible();
+    await page.keyboard.type("代码");
+    await menu.getByText("代码调查员", { exact: true }).click();
     await expect(composer.locator("[data-inline-agent]")).toHaveText("代码调查员");
     await composer.press("Backspace");
     await composer.press("Backspace");
@@ -327,18 +359,14 @@ try {
     await expect(composer.locator("[data-inline-agent]")).toHaveText("代码调查员");
     await page.screenshot({ path: path.join(artifacts, "agent-only-last-reference-undo.png") });
     await composer.fill("");
-    await page.goto(pluginSettingsRoute);
-    await skills.click();
-    await images.click();
-    await expect(skills).toBeChecked();
-    await expect(images).toBeChecked();
-    await page.goto(composerRoute);
   }
   const prefix = testSentReferences ? "/ask-matt 请查看两张图" : "before ";
   const suffix = testSentReferences ? "；再比较差异" : "after";
   if (testSentReferences) {
     const menu = page.getByTestId("composer-autocomplete-popover");
-    await composer.fill("@代码");
+    await composer.click();
+    await composer.fill("");
+    await page.keyboard.type("@代码");
     await menu.getByText("代码调查员", { exact: true }).click();
     await page.keyboard.insertText("调查， @审核");
     await menu.getByText("审核员", { exact: true }).click();
@@ -424,10 +452,18 @@ try {
       await expect(references).toHaveText(["代码调查员", "审核员"]);
       await expect(references.nth(0).locator("svg")).toBeVisible();
       await expect(references.nth(1).locator("svg")).toBeVisible();
-      const colors = await references.evaluateAll((nodes) =>
-        nodes.map((node) => getComputedStyle(node).color),
-      );
-      assert.notEqual(colors[0], colors[1], "Profiles retain independent colors");
+      // A theme switch rebuilds the editor decorations, so read colors from the settled DOM.
+      await expect
+        .poll(
+          async () => {
+            const [first, second] = await references.evaluateAll((nodes) =>
+              nodes.map((node) => (node.isConnected ? getComputedStyle(node).color : "")),
+            );
+            return Boolean(first && second && first !== second);
+          },
+          { message: "Profiles retain independent colors" },
+        )
+        .toBe(true);
       const pictureRefs = surface.getByTestId(
         stage === "draft" ? "composer-inline-image" : "sent-inline-image",
       );

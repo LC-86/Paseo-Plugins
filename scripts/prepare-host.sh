@@ -15,9 +15,9 @@ fi
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 checkout=$1
 upstream=https://github.com/getpaseo/paseo.git
-revision=57bdc689cc2db3b310e3588cf535137114a317d4
+revision=8c2c5d510379de557721022f5af3c38e27960498
 
-git -c advice.detachedHead=false clone --depth 1 --branch v0.18.1 "$upstream" "$checkout"
+git -c advice.detachedHead=false clone --depth 1 --branch v0.19.0 "$upstream" "$checkout"
 if [[ $(git -C "$checkout" rev-parse HEAD) != "$revision" ]]; then
   echo "Expected Paseo $revision" >&2
   exit 1

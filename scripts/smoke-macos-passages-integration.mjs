@@ -274,6 +274,14 @@ async function startClient() {
   await page.setViewportSize({ width: 1100, height: 820 });
 }
 
+// Paseo 0.19 keeps the timeline pinned to the newest reply, so scroll until the row stays put.
+async function bringIntoView(row) {
+  await expect(async () => {
+    await row.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await expect(row).toBeInViewport({ ratio: 1, timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+}
+
 // Paseo 0.19 asks each app once to allow every installed plugin with client code.
 let pluginsAllowed = false;
 async function allowPlugins() {
@@ -281,7 +289,8 @@ async function allowPlugins() {
   const approval = page.getByTestId("plugin-execution-approval");
   await approval.waitFor({ state: "visible", timeout: 15_000 }).catch(() => {});
   while (await approval.isVisible()) {
-    await approval.getByRole("button", { name: /^(Allow|允许)$/ }).click();
+    // The prompt re-renders for each plugin; retry until the shown one is gone or replaced.
+    await page.getByTestId("plugin-execution-approval-allow").click({ timeout: 5_000 }).catch(() => {});
     await approval.waitFor({ state: "visible", timeout: 3_000 }).catch(() => {});
   }
   pluginsAllowed = true;
@@ -537,8 +546,7 @@ try {
         const more = row.getByText(/^(Show more|展开|显示更多)$/);
         if (await more.isVisible()) await more.click();
       }
-      await row.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
-      await expect(row).toBeInViewport({ ratio: 1 });
+      await bringIntoView(row);
       const rowText = await row.innerText();
       const normalize = s => s.replace(/\s+/g, " ").trim();
       assert.ok(normalize(rowText).includes(normalize(`${BEFORE}${both}${AFTER}`)), "both visible source/quote/question groups remain paired in draft order");
@@ -848,6 +856,7 @@ try {
     await expect(row).toHaveCount(1, { timeout: 30_000 });
     await expect(row).toContainText(ITEM);
     await expect(row).toContainText(`Comment on ${LOC2} of the assistant's reply`);
+    await bringIntoView(row);
     const view = { cards: await page.getByTestId("passage-message").count(), inline: await referenceOrder(row, true), images: await sentImages(row) };
     await shot("D-mixed-first-send-reloaded");
     await writeFile(path.join(artifacts, "D-view.json"), JSON.stringify(view, null, 2));

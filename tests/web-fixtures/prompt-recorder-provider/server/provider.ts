@@ -12,7 +12,7 @@ import {
   type ProviderSessionConfig,
 } from "@getpaseo/plugin/server/provider";
 import { createHash } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -236,7 +236,11 @@ function openSession(
   state.emit({
     type: "session.commands",
     sessionId: input.sessionId,
-    commands: [{ name: "reset", description: "Reset the example provider state" }],
+    commands: [
+      { name: "reset", description: "Reset the example provider state" },
+      { name: "review", description: "Review", kind: "skill" },
+      { name: "summarize", description: "Summarize", kind: "skill" },
+    ],
   });
   if (input.history === "replay" && input.persistence) {
     state.emit({
@@ -297,6 +301,21 @@ function promptSession(
     return;
   }
 
+  // Test control: while this file exists the provider refuses the message (not admitted, no turn).
+  if (input.prompt.input.type === "message" && existsSync(path.join(tmpdir(), "t23-reject"))) {
+    appendFileSync(
+      path.join(tmpdir(), "t23-prompts.jsonl"),
+      `${JSON.stringify({ rejected: true, parts: input.prompt.input.content.map((p) => ({ type: p.type })) })}\n`,
+    );
+    state.emit({
+      type: "session.prompt_result",
+      sessionId: input.sessionId,
+      clientMessageId: input.prompt.clientMessageId,
+      result: { type: "failed", error: { message: "Rejected by the isolated receiver" } },
+    });
+    return;
+  }
+
   session.turn += 1;
   const turnId = `turn-${session.turn}`;
   session.activeTurnId = turnId;
@@ -344,7 +363,9 @@ function promptSession(
     result: { type: "turn", turnId },
   });
   state.emit({ type: "session.turn", sessionId: input.sessionId, turnId, state: "started" });
-  const reply = REPLY;
+  // Test control: a reply written to this file replaces the default one.
+  const replyFile = path.join(tmpdir(), "t23-reply.txt");
+  const reply = existsSync(replyFile) ? readFileSync(replyFile, "utf8") : REPLY;
   state.emit({
     type: "timeline.item",
     sessionId: input.sessionId,

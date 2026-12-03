@@ -1,0 +1,532 @@
+// Passage comments integration (#20/#21/#22/#23) in an installed Paseo.app on the ai-test macOS VM.
+// Runs: node smoke-macos-passages-integration.mjs <Paseo.app> <dir with @playwright/test> <plugin dir> <recorder dir>
+// The app is the unmodified package; a throwaway daemon home and profile are created. A test-only
+// provider plugin (the recorder) records exactly what the provider boundary receives.
+// Phase A: plain draft, two comments (list item + indented code block), one send, refresh.
+// Phase B: mixed draft (agent, skills, two images) + comment: cancel/save/restore/refused send/retry.
+// Phase C: control, the same mixed draft without a comment keeps the host's own message row.
+// Every phase runs even if an earlier one failed; results are written to integration-results.json.
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+
+const [, , appPath, hostCheckout, pluginSource, recorderSource] = process.argv;
+const artifacts = process.env.AI_TEST_ARTIFACTS;
+assert.ok(appPath && hostCheckout && pluginSource && recorderSource && artifacts);
+const { chromium, expect } = createRequire(path.join(path.resolve(hostCheckout), "package.json"))(
+  "@playwright/test",
+);
+const run = promisify(execFile);
+const app = path.resolve(appPath);
+const appName = path.basename(app, ".app");
+const resources = path.join(app, "Contents/Resources");
+const helper = path.join(
+  app,
+  "Contents/Frameworks",
+  `${appName} Helper.app/Contents/MacOS`,
+  `${appName} Helper`,
+);
+const fixture = await mkdtemp(path.join(tmpdir(), "paseo-passages-integration-"));
+const daemonHome = path.join(fixture, "daemon");
+const profile = path.join(fixture, "profile");
+const env = { ...process.env, PASEO_HOME: daemonHome, PASEO_ELECTRON_USER_DATA_DIR: profile };
+delete env.PASEO_HOST;
+const nodeEnv = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
+const PROMPT_LOG = path.join(tmpdir(), "t23-prompts.jsonl");
+const REPLY_FILE = path.join(tmpdir(), "t23-reply.txt");
+const REJECT_FILE = path.join(tmpdir(), "t23-reject");
+for (const file of [PROMPT_LOG, REPLY_FILE, REJECT_FILE]) await rm(file, { force: true });
+
+const RED =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+const BLUE =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC";
+const sha = (base64) => createHash("sha256").update(Buffer.from(base64, "base64")).digest("hex");
+
+const ITEM = "发送失败时保留草稿";
+const CODE = [
+  "function retry(send: () => boolean) {",
+  "  const attempts = 3;",
+  "",
+  "  for (let i = 0; i < attempts; i++) {",
+  "    if (send()) return true;",
+  "  }",
+  "  return false;",
+  "}",
+].join("\n");
+const FENCE = ["```ts", CODE, "```"].join("\n");
+const CLOSING = "That is all for now.";
+const REPLY = [
+  "Draft handling works like this:",
+  "",
+  "- Save the draft before sending",
+  `- ${ITEM}`,
+  "- Clear the draft after a successful send",
+  "",
+  FENCE,
+  "",
+  CLOSING,
+].join("\n");
+const BEFORE = "前文。";
+const AFTER = "后文。";
+const ON_ITEM = "关闭应用后还在吗？";
+const ON_CODE = "空行之后为什么从 0 开始？";
+const group = (quote, comment) =>
+  `\n<passage-comment>\n<quote>\n${quote}\n</quote>\n<comment>\n${comment}\n</comment>\n</passage-comment>\n`;
+
+const cli = async (...args) =>
+  JSON.parse(
+    (
+      await run(path.join(resources, "bin/paseo"), [...args, "--home", daemonHome, "--json"], {
+        env,
+        timeout: 60_000,
+      })
+    ).stdout,
+  );
+
+const asarModule = (...parts) =>
+  path.join(resources, "app.asar", "node_modules", "@getpaseo", ...parts);
+const agentScript = path.join(fixture, "agent-fixture.cjs");
+await writeFile(
+  agentScript,
+  [
+    'const { pathToFileURL } = require("node:url");',
+    "const [clientJs, home, command, json] = process.argv.slice(2);",
+    "(async () => {",
+    "  const { connectToDaemon } = await import(pathToFileURL(clientJs).href);",
+    '  const client = await connectToDaemon({ target: { kind: "instance", home }, timeout: 30000 });',
+    "  const input = JSON.parse(json);",
+    "  try {",
+    "    let out = null;",
+    '    if (command === "create") out = { agentId: (await client.createAgent(input)).id };',
+    '    else if (command === "send") await client.sendAgentMessage(input.agentId, input.text);',
+    '    else if (command === "wait") await client.waitForFinish(input.agentId, 60000);',
+    '    else if (command === "received") {',
+    '      const timeline = await client.fetchAgentTimeline(input.agentId, { direction: "tail", limit: 200 });',
+    '      out = timeline.entries.map((entry) => entry.item).filter((item) => item.type === "user_message").map((item) => item.text);',
+    '    } else throw new Error("Unknown command " + command);',
+    "    process.stdout.write(JSON.stringify(out));",
+    "  } finally {",
+    "    await client.close();",
+    "  }",
+    "})().catch((error) => { console.error(error); process.exitCode = 1; });",
+  ].join("\n"),
+);
+const agentFixture = async (command, input) =>
+  JSON.parse(
+    (
+      await run(
+        helper,
+        [agentScript, asarModule("cli", "dist", "utils", "client.js"), daemonHome, command, JSON.stringify(input)],
+        { env: { ...nodeEnv, PASEO_HOME: daemonHome } },
+      )
+    ).stdout,
+  );
+
+/** Every prompt the recorder provider was given, oldest first. */
+function prompts() {
+  if (!existsSync(PROMPT_LOG)) return [];
+  return readFileSync(PROMPT_LOG, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+const admitted = () => prompts().filter((entry) => !entry.rejected);
+const text = (entry) =>
+  entry.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+const images = (entry) => entry.parts.filter((part) => part.type === "image").map((part) => part.sha256);
+
+let child;
+let exited;
+let browser;
+let page;
+let serverId;
+const results = [];
+const shot = (name) => page.screenshot({ path: path.join(artifacts, `${name}.png`) });
+const composer = () => page.locator("[data-composer-input]:visible").first();
+
+async function clipboard() {
+  return (
+    await run("pbpaste", [], { env: { ...process.env, LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8" } })
+  ).stdout;
+}
+const draftText = () =>
+  composer().evaluate((element) =>
+    Array.from(element.querySelectorAll(".cm-line"))
+      .map((line) => line.textContent ?? "")
+      .join("\n"),
+  );
+const opacity = (locator) =>
+  locator.evaluate((element) => Number(getComputedStyle(element).opacity));
+
+async function copyCode(block, line) {
+  const button = block.getByRole("button", { name: /^(Copy code|复制代码)$/ });
+  await button.scrollIntoViewIfNeeded();
+  await block.getByText(line).hover();
+  await expect.poll(() => opacity(button)).toBe(1);
+  await button.click();
+}
+
+async function referenceOrder(root, sent) {
+  const selector = sent
+    ? '[data-testid="sent-inline-agent"], [data-testid="sent-inline-skill"], [data-testid="sent-inline-image"]'
+    : '[data-inline-agent], [data-inline-skill], [data-testid="composer-inline-image"]';
+  return root.locator(selector).evaluateAll((nodes) =>
+    nodes.map(
+      (node) =>
+        node.getAttribute("data-inline-agent") ??
+        node.getAttribute("data-profile-id") ??
+        (node.hasAttribute("data-inline-skill") || node.getAttribute("data-testid") === "sent-inline-skill"
+          ? `skill:${(node.textContent ?? "").replace(/\s+/g, "")}`
+          : `image:${/[\w.-]+\.png/.exec(node.textContent ?? "")?.[0] ?? node.textContent}`),
+    ),
+  );
+}
+
+async function snapshot() {
+  return {
+    text: await draftText(),
+    order: await referenceOrder(composer(), false),
+    previews: await page
+      .getByTestId("composer-image-attachment-pill")
+      .filter({ visible: true })
+      .count(),
+  };
+}
+
+async function startClient() {
+  const socket = createServer().listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const { port } = socket.address();
+  await new Promise((resolve) => socket.close(resolve));
+  const endpoint = `http://127.0.0.1:${port}`;
+  child = spawn(path.join(app, "Contents/MacOS", appName), [`--remote-debugging-port=${port}`], {
+    env,
+    stdio: "inherit",
+  });
+  exited = once(child, "exit");
+  await expect
+    .poll(
+      async () =>
+        (await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(1000) }).catch(() => null))
+          ?.ok ?? false,
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+  browser = await chromium.connectOverCDP(endpoint);
+  const [context] = browser.contexts();
+  page = context.pages()[0] ?? (await context.waitForEvent("page"));
+  await page.waitForFunction(() => window.paseoDesktop?.platform === "darwin");
+  await page.setViewportSize({ width: 1100, height: 820 });
+}
+
+let projectCount = 0;
+async function makeAgent(title) {
+  const project = path.join(fixture, `project-${(projectCount += 1)}`);
+  await run("git", ["init", "-q", project]);
+  await run("git", ["-C", project, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-qm", "seed"]);
+  const { workspaceId } = await cli("workspace", "create", "--isolation", "local", "--path", project);
+  let agentId;
+  await expect
+    .poll(
+      async () => {
+        try {
+          ({ agentId } = await agentFixture("create", {
+            provider: "t23-recorder",
+            cwd: project,
+            workspaceId,
+            title,
+            modeId: "build",
+            model: "example-1",
+          }));
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  const segment = /^[A-Za-z0-9._~-]+$/.test(workspaceId)
+    ? workspaceId
+    : `b64_${Buffer.from(workspaceId).toString("base64url")}`;
+  const route = `paseo://app/h/${encodeURIComponent(serverId)}/workspace/${segment}?open=${encodeURIComponent("agent:" + agentId)}`;
+  await page.goto(route);
+  await expect(composer()).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
+  const url = page.url();
+  await agentFixture("send", { agentId, text: "Explain draft handling." });
+  await agentFixture("wait", { agentId });
+  await expect(page.getByTestId("passage-reply")).toHaveCount(1, { timeout: 30_000 });
+  return { agentId, url };
+}
+
+const quoteButton = (name) =>
+  page.getByTestId("passage-reply").first().getByRole("button", { name: new RegExp(`^(Quote|引用)[:：] ?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) });
+
+async function comment(button, label, textValue, { cancelFirst = false } = {}) {
+  const editor = page.getByTestId("passage-comment-editor");
+  await button.hover();
+  await button.click();
+  await expect(editor).toHaveCount(1);
+  const box = editor.getByRole("textbox", { name: /^(Comment|批注)$/ });
+  if (cancelFirst) {
+    await box.fill("discard me");
+    await editor.getByRole("button", { name: /^(Cancel|取消)$/ }).click();
+    await expect(editor).toHaveCount(0);
+    await button.hover();
+    await button.click();
+  }
+  await page
+    .getByTestId("passage-comment-editor")
+    .getByRole("textbox", { name: /^(Comment|批注)$/ })
+    .fill(textValue);
+  await editor.getByRole("button", { name: /^(Save to draft|保存到草稿)$/ }).click();
+  await expect(editor).toHaveCount(0);
+}
+
+async function pasteImage(base64, name) {
+  const handled = await composer().evaluate(
+    (input, [data, fileName]) => {
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([bytes], fileName, { type: "image/png" }));
+      const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+      input.dispatchEvent(event);
+      return event.defaultPrevented;
+    },
+    [base64, name],
+  );
+  assert.equal(handled, true, "the app did not take the pasted image");
+}
+
+/** Agent, skills and two distinguishable images; cursor between two sentences. */
+async function buildMixedDraft() {
+  const menu = page.getByTestId("composer-autocomplete-popover");
+  await composer().click();
+  await composer().fill("@调查");
+  await menu.getByText("调查员", { exact: true }).click();
+  await page.keyboard.insertText(" 看图");
+  await pasteImage(RED, "red.png");
+  await expect(composer().getByTestId("composer-inline-image")).toHaveCount(1);
+  await page.keyboard.insertText(" 然后 /rev");
+  await menu.getByText("/review", { exact: true }).click();
+  await page.keyboard.insertText("first ");
+  await page.keyboard.type("$sum");
+  await menu.getByText("$summarize", { exact: true }).click();
+  await page.keyboard.insertText("second ");
+  await pasteImage(BLUE, "blue.png");
+  await expect(composer().getByTestId("composer-inline-image")).toHaveCount(2);
+  await page.keyboard.insertText(`${BEFORE}${AFTER}`);
+  for (const _ of AFTER) await page.keyboard.press("ArrowLeft");
+}
+const MIXED_ORDER = ["mac-investigator", "image:red.png", "skill:review", "skill:summarize", "image:blue.png"];
+
+async function phase(name, body) {
+  const started = Date.now();
+  try {
+    const detail = await body();
+    results.push({ phase: name, status: "PASS", detail, seconds: (Date.now() - started) / 1000 });
+  } catch (error) {
+    await shot(`failure-${name}`).catch(() => {});
+    results.push({ phase: name, status: "FAIL", error: String(error?.message ?? error).slice(0, 3000) });
+  }
+}
+
+try {
+  await mkdir(daemonHome);
+  await mkdir(profile);
+  await writeFile(
+    path.join(daemonHome, "config.json"),
+    JSON.stringify({ pluginsEnabled: true, daemon: { listen: "127.0.0.1:0", relay: { enabled: false } } }),
+  );
+  await writeFile(
+    path.join(profile, "desktop-settings.json"),
+    JSON.stringify({
+      version: 1,
+      settings: { daemon: { manageBuiltInDaemon: true, keepRunningAfterQuit: true }, updates: { mode: "off" } },
+      migrations: { daemonStopOnQuitDefaultApplied: true },
+    }),
+  );
+  await startClient();
+  await expect
+    .poll(() => page.evaluate(() => window.paseoDesktop.invoke("desktop_daemon_status")), { timeout: 60_000 })
+    .toMatchObject({ home: daemonHome, status: "running", desktopManaged: true });
+  const status = await cli("daemon", "status");
+  serverId = status.serverId;
+  const onboarding = page.getByTestId("onboarding-modal").getByRole("dialog");
+  await onboarding.getByRole("button", { name: /^(Skip setup|跳过设置)$/ }).click();
+  const installed = await cli("plugin", "install", path.resolve(pluginSource));
+  const recorder = await cli("plugin", "install", path.resolve(recorderSource));
+  const listed = await cli("plugin", "ls");
+  await writeFile(path.join(artifacts, "plugins.json"), JSON.stringify({ installed, recorder, listed, daemon: status }, null, 2));
+  assert.equal(installed.status, "running");
+  await cli(
+    "daemon",
+    "config",
+    "set",
+    "daemon.agentProfiles",
+    JSON.stringify([{ id: "mac-investigator", name: "调查员", provider: "codex", icon: "search", color: "blue" }]),
+  );
+  await writeFile(REPLY_FILE, REPLY);
+
+  await phase("A-plain-two-comments", async () => {
+    const { agentId } = await makeAgent("Plain two comments");
+    await shot("A-reply");
+    const reply = page.getByTestId("passage-reply").first();
+    await expect(reply.getByRole("listitem")).toHaveCount(3);
+    await composer().click();
+    await page.keyboard.insertText(`${BEFORE}${AFTER}`);
+    for (const _ of AFTER) await page.keyboard.press("ArrowLeft");
+    await expect.poll(draftText).toBe(`${BEFORE}${AFTER}`);
+    await comment(quoteButton(ITEM), "item", ON_ITEM, { cancelFirst: true });
+    await comment(quoteButton("function retry(send: () => boolean) {"), "code", ON_CODE);
+    const saved = BEFORE + group(ITEM, ON_ITEM) + group(FENCE, ON_CODE) + AFTER;
+    await expect.poll(draftText).toBe(saved);
+    await shot("A-draft-two-comments");
+    assert.deepEqual(admitted().map(text), ["Explain draft handling."]);
+    await composer().focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => admitted().map(text), { timeout: 30_000 }).toEqual(["Explain draft handling.", saved]);
+    assert.deepEqual(await agentFixture("received", { agentId }), ["Explain draft handling.", saved]);
+    await agentFixture("wait", { agentId });
+    const cards = (scope) => scope.getByTestId("passage-comment-card");
+    const check = async (stage) => {
+      const sent = page.getByTestId("passage-message");
+      await expect(sent).toHaveCount(1, { timeout: 60_000 });
+      await expect(cards(sent)).toHaveCount(2);
+      await expect(cards(sent).nth(0)).toContainText(ON_ITEM);
+      await expect(cards(sent).nth(1)).toContainText(ON_CODE);
+      await expect(sent).not.toContainText("<passage-comment>");
+      await cards(sent).nth(1).getByRole("button", { name: /^(View quoted passage|查看引文)$/ }).click();
+      await expect(sent.getByTestId("passage-comment-quote")).toHaveCount(1);
+      await copyCode(cards(sent).nth(1).getByTestId("passage-comment-quote"), "const attempts = 3;");
+      await expect.poll(clipboard).toBe(CODE);
+      await cards(sent).nth(0).getByRole("button", { name: /^(View quoted passage|查看引文)$/ }).click();
+      await expect(cards(sent).nth(0).getByTestId("passage-comment-quote")).toHaveText(ITEM);
+      await expect(sent.getByTestId("passage-comment-quote")).toHaveCount(2);
+      await sent.scrollIntoViewIfNeeded();
+      await shot(`A-cards-${stage}`);
+    };
+    await check("sent");
+    await page.reload();
+    await expect(composer()).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
+    await check("reloaded");
+    assert.equal(admitted().length, 2);
+    return { receivedAtProvider: admitted().map(text).length };
+  });
+
+  await phase("B-mixed-retry", async () => {
+    const { agentId, url } = await makeAgent("Mixed retry");
+    await buildMixedDraft();
+    const base = await snapshot();
+    assert.deepEqual(base.order, MIXED_ORDER);
+    assert.equal(base.previews, 2);
+    await comment(quoteButton(ITEM), "item", ON_ITEM, { cancelFirst: true });
+    const saved = await snapshot();
+    await expect.poll(draftText).toContain(group(ITEM, ON_ITEM));
+    assert.equal(saved.text.replace(`${BEFORE}${group(ITEM, ON_ITEM)}${AFTER}`, `${BEFORE}${AFTER}`), base.text);
+    assert.deepEqual({ ...saved, text: "" }, { ...base, text: "" });
+    await shot("B-draft-with-comment");
+    // Reopen on the same device.
+    await page.goto(url);
+    await expect(composer()).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
+    await expect.poll(snapshot, { timeout: 30_000 }).toEqual(saved);
+    await shot("B-draft-after-reload");
+
+    await writeFile(REJECT_FILE, "1");
+    await composer().focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("alert").filter({ hasText: "Rejected by the isolated receiver" })).toBeVisible({ timeout: 30_000 });
+    await expect.poll(snapshot, { timeout: 15_000 }).toEqual(saved);
+    await shot("B-restored-after-refusal");
+    await delay(3000);
+    assert.equal(prompts().filter((entry) => entry.rejected).length, 1, "refused exactly once, no automatic resend");
+    assert.deepEqual(admitted().map(text), ["Explain draft handling."], "provider admitted nothing new");
+    assert.deepEqual(await agentFixture("received", { agentId }), ["Explain draft handling."]);
+    await expect(page.getByTestId("passage-message")).toHaveCount(0);
+    assert.deepEqual(await snapshot(), saved);
+
+    await rm(REJECT_FILE, { force: true });
+    await composer().focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => admitted().length, { timeout: 30_000 }).toBe(2);
+    await delay(3000);
+    const [, last] = admitted();
+    assert.equal(admitted().length, 2);
+    assert.equal(prompts().filter((entry) => entry.rejected).length, 1);
+    assert.ok(text(last).includes(group(ITEM, ON_ITEM)));
+    assert.equal(text(last).split("<passage-comment>").length, 2);
+    assert.deepEqual(images(last), [sha(RED), sha(BLUE)], "two distinguishable images, in order, same bytes");
+    assert.deepEqual(last.parts.map((part) => part.type).filter((t) => t !== "image"), ["text"]);
+    await agentFixture("wait", { agentId });
+    assert.deepEqual((await agentFixture("received", { agentId })).slice(1), [text(last)]);
+
+    const observe = async (stage) => {
+      const sent = page.getByTestId("passage-message");
+      await expect(sent).toHaveCount(1, { timeout: 60_000 });
+      await expect(sent.getByTestId("passage-comment-card")).toHaveCount(1);
+      await expect(sent).toContainText(ON_ITEM);
+      await sent.getByRole("button", { name: /^(View quoted passage|查看引文)$/ }).click();
+      await expect(sent.getByTestId("passage-comment-quote")).toHaveText(ITEM);
+      await shot(`B-sent-${stage}`);
+      return {
+        cards: await sent.getByTestId("passage-comment-card").count(),
+        inlineReferences: await referenceOrder(sent, true),
+        inlineImages: await sent.getByTestId("sent-inline-image").count(),
+        hostRowsWithComment: await page.getByTestId("user-message").filter({ hasText: ON_ITEM }).count(),
+      };
+    };
+    const sentView = await observe("sent");
+    await page.reload();
+    await expect(composer()).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
+    const reloadedView = await observe("reloaded");
+    await writeFile(path.join(artifacts, "B-fidelity.json"), JSON.stringify({ sentView, reloadedView, expected: MIXED_ORDER }, null, 2));
+    // AC4: the same message still shows the card AND the original images and references.
+    assert.deepEqual(reloadedView.inlineReferences, MIXED_ORDER, "original images and inline references shown with the card");
+    assert.equal(reloadedView.inlineImages, 2);
+    return { sentView, reloadedView };
+  });
+
+  await phase("C-control-host-row", async () => {
+    const { agentId } = await makeAgent("Control");
+    const before = admitted().length;
+    await buildMixedDraft();
+    await composer().focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => admitted().length, { timeout: 30_000 }).toBe(before + 1);
+    await agentFixture("wait", { agentId });
+    const row = page.getByTestId("user-message").filter({ hasText: BEFORE });
+    await expect(row).toHaveCount(1, { timeout: 30_000 });
+    await expect(page.getByTestId("passage-message")).toHaveCount(0);
+    const order = await referenceOrder(row, true);
+    await shot("C-host-row");
+    assert.deepEqual(order, MIXED_ORDER);
+    await expect(row.getByTestId("sent-inline-image")).toHaveCount(2);
+    assert.deepEqual(images(admitted().at(-1)), [sha(RED), sha(BLUE)]);
+    return { order };
+  });
+} catch (error) {
+  await page?.screenshot({ path: path.join(artifacts, "setup-failure.png") }).catch(() => {});
+  results.push({ phase: "setup", status: "FAIL", error: String(error?.stack ?? error).slice(0, 3000) });
+} finally {
+  await writeFile(path.join(artifacts, "integration-results.json"), JSON.stringify(results, null, 2));
+  console.log(JSON.stringify(results, null, 2));
+  await browser?.close().catch(() => {});
+  if (child && child.exitCode === null && child.signalCode === null) {
+    child.kill("SIGTERM");
+    await Promise.race([exited, delay(20_000, null, { ref: false })]).catch(() => {});
+  }
+  if ((await cli("daemon", "status").catch(() => null))?.pid) await cli("daemon", "stop").catch(() => {});
+  await rm(fixture, { recursive: true, force: true });
+  for (const file of [REPLY_FILE, REJECT_FILE]) await rm(file, { force: true });
+}
+process.exitCode = results.length > 0 && results.every((entry) => entry.status === "PASS") ? 0 : 1;

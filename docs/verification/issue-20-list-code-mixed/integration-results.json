@@ -1,0 +1,15 @@
+[
+  {
+    "phase": "H-list-code-mixed",
+    "status": "PASS",
+    "detail": {
+      "annotatedMessagesAccepted": 1,
+      "pairedLocations": [
+        "item 2 of 3 in list 2, under \"Cleanup rules\"",
+        "code block 1, under \"Cleanup rules\""
+      ],
+      "messageId": "msg_1796291823090_9wzz4ak4v"
+    },
+    "seconds": 4.331
+  }
+]

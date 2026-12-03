@@ -29,7 +29,7 @@ const ITEM = "发送失败时保留草稿";
 const COMMENT = "关闭应用后还在吗？";
 const BEFORE = "前文。";
 const AFTER = "后文。";
-const SEGMENT = `<passage-comment>\n<quote>\n${ITEM}\n</quote>\n<comment>\n${COMMENT}\n</comment>\n</passage-comment>`;
+const SEGMENT = `Comment on a list item of the assistant's reply. Quoted text:\n> ${ITEM}\n\nMy comment: ${COMMENT}`;
 const FAILURE = "Rejected by the isolated receiver";
 
 interface Scenario {
@@ -295,7 +295,7 @@ test("keeps a mixed draft with a passage comment through reopen, a failed send a
     await expect(saving).toHaveCount(0);
     await expect.poll(async () => (await snapshot(scenario)).text).toContain(SEGMENT);
     const saved = await snapshot(scenario);
-    expect(saved.text.split("<passage-comment>")).toHaveLength(2);
+    expect(saved.text.split("Comment on a ")).toHaveLength(2);
     expect(saved.text.replace(`${BEFORE}\n${SEGMENT}\n${AFTER}`, `${BEFORE}${AFTER}`)).toBe(
       base.text,
     );
@@ -334,7 +334,7 @@ test("keeps a mixed draft with a passage comment through reopen, a failed send a
       { data: BLUE, mimeType: "image/png" },
     ]);
     const wireText = String(first.text);
-    expect(wireText.split("<passage-comment>")).toHaveLength(2);
+    expect(wireText.split("Comment on a ")).toHaveLength(2);
     expect(wireText).toContain(`${BEFORE}\n${SEGMENT}\n${AFTER}`);
     const positions = ["调查员", "/review", "/summarize", BEFORE].map((part) =>
       wireText.indexOf(part),
@@ -388,36 +388,26 @@ test("keeps a mixed draft with a passage comment through reopen, a failed send a
     ]);
     expect(prompts[1].parts.map((part) => part.type).filter((t) => t !== "image")).toEqual(["text"]);
 
-    // One message with one card.
-    const sent = page.getByTestId("passage-message");
-    await expect(sent).toHaveCount(1, { timeout: 30_000 });
-    await expect(sent.getByTestId("passage-comment-card")).toHaveCount(1);
-    await expect(sent).toContainText(COMMENT);
-    await expect(sent).not.toContainText("<passage-comment>");
-    await sent.getByRole("button", { name: "View quoted passage" }).click();
-    await expect(sent.getByTestId("passage-comment-quote")).toHaveText(ITEM);
+    // One history entry, shown by the host's own row: quote, comment, both images, references.
+    const expectRow = async () => {
+      const row = page.getByTestId("user-message").filter({ hasText: COMMENT });
+      await expect(row).toHaveCount(1, { timeout: 30_000 });
+      await expect(row).toContainText(ITEM);
+      await expect(row).toContainText("Comment on a list item of the assistant's reply");
+      await expect(row).not.toContainText("<passage-comment>");
+      await expect(page.getByTestId("passage-message")).toHaveCount(0);
+      expect(await referenceOrder(row, true)).toEqual(expectedOrder(profileId));
+      await expect(row.getByTestId("sent-inline-image")).toHaveCount(2);
+      return row;
+    };
+    await expectRow();
     await expect.poll(async () => (await snapshot(scenario)).previews).toBe(0);
-    await attachShot(page, "sent-card");
-
-    // KNOWN GAP (AC4): the card row replaces the host's own message row, and the transformer is
-    // only given the text, so the original images and the agent/skill references are not shown.
-    // These assertions record that; they fail, and must be updated, once the gap is closed.
-    expect(await referenceOrder(sent, true)).toEqual([]);
-    await expect(sent.getByTestId("sent-inline-image")).toHaveCount(0);
-    await expect(page.getByTestId("user-message").filter({ hasText: COMMENT })).toHaveCount(0);
-    test.info().annotations.push({
-      type: "known-gap",
-      description:
-        "AC4: card replaces the host user-message row; original images and inline references are not shown (see docs/verification/issue-23.md)",
-    });
+    await attachShot(page, "sent-row");
 
     await page.reload({ waitUntil: "domcontentloaded" });
-    const reloaded = page.getByTestId("passage-message");
-    await expect(reloaded).toHaveCount(1, { timeout: 60_000 });
-    await expect(reloaded.getByTestId("passage-comment-card")).toHaveCount(1);
-    await reloaded.getByRole("button", { name: "View quoted passage" }).click();
-    await expect(reloaded.getByTestId("passage-comment-quote")).toHaveText(ITEM);
-    await attachShot(page, "sent-card-after-reload");
+    await expectRow();
+    expect(await timelineUserTexts(scenario)).toEqual(["Explain draft handling.", wireText]);
+    await attachShot(page, "sent-row-after-reload");
     expect(gate.requestCount()).toBe(2);
   } finally {
     await cleanup();
@@ -425,8 +415,7 @@ test("keeps a mixed draft with a passage comment through reopen, a failed send a
 });
 
 // Control: the same draft without a comment, through the same failure-free send, is shown by the
-// host's own message row with every reference in draft order and both images. This is what the
-// card row cannot reproduce today; the transformer input (text, ids) does not tell the two apart.
+// host's own message row with every reference in draft order and both images.
 test("host row control: the same mixed draft without a comment keeps images and references", async ({
   page,
 }) => {
@@ -438,7 +427,7 @@ test("host row control: the same mixed draft without a comment keeps images and 
     await input.focus();
     await input.press("Enter");
     const request = await gate.waitForRequest();
-    expect(String(request.text)).not.toContain("<passage-comment>");
+    expect(String(request.text)).not.toContain("Comment on a ");
     gate.accept(0);
     const sent = page.getByTestId("user-message").filter({ hasText: BEFORE });
     await expect(sent).toHaveCount(1, { timeout: 30_000 });

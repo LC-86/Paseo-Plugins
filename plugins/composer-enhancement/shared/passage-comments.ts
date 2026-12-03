@@ -203,89 +203,28 @@ export function segmentPassages(text: string, phase: "streaming" | "complete"): 
   });
 }
 
-// A type alias, not an interface: timeline item data must be assignable to JSON.
 export type PassageComment = {
+  kind: PassageKind;
   quote: string;
   comment: string;
 };
 
-export type PassageMessagePart =
-  | { type: "text"; text: string }
-  | ({ type: "comment" } & PassageComment);
-
-/** Plain prompt text that keeps the quote and the comment apart for the agent and for the card. */
-export function formatPassageComment({ quote, comment }: PassageComment): string {
-  return `\n<passage-comment>\n<quote>\n${quote}\n</quote>\n<comment>\n${comment.trim()}\n</comment>\n</passage-comment>\n`;
-}
-
-const TAGS = new Set([
-  "<passage-comment>",
-  "<quote>",
-  "</quote>",
-  "<comment>",
-  "</comment>",
-  "</passage-comment>",
-]);
+const SOURCE_LABEL: Record<PassageKind, string> = {
+  paragraph: "paragraph",
+  listItem: "list item",
+  code: "code block",
+  other: "passage",
+};
 
 /**
- * Reads one comment group whose opening tag is line `start`. Every tag sits on its own line and
- * the quote and comment contain no tag line, so a group the user broke is not completed with
- * another group's tags.
+ * Plain, human-readable prompt text: a source cue, the quoted snapshot as a block quote and the
+ * comment. It carries no markup of its own, so the host keeps rendering the whole message row
+ * (images and inline references included) and the agent reads it as written.
  */
-function readGroup(
-  lines: string[],
-  start: number,
-): { end: number; comment: PassageComment } | null {
-  let index = start + 1;
-  const readUntil = (close: string): string[] | null => {
-    const content: string[] = [];
-    for (; index < lines.length; index += 1) {
-      if (lines[index] === close) {
-        index += 1;
-        return content;
-      }
-      if (TAGS.has(lines[index])) return null;
-      content.push(lines[index]);
-    }
-    return null;
-  };
-  if (lines[index] !== "<quote>") return null;
-  index += 1;
-  const quote = readUntil("</quote>");
-  if (!quote || lines[index] !== "<comment>") return null;
-  index += 1;
-  const comment = readUntil("</comment>");
-  if (!comment || lines[index] !== "</passage-comment>") return null;
-  return { end: index + 1, comment: { quote: quote.join("\n"), comment: comment.join("\n") } };
-}
-
-/**
- * Splits a sent message into its text and its passage comments, in order, or null when it has
- * none. Anything that is not a whole comment group stays text, character for character.
- */
-export function parsePassageComments(text: string): PassageMessagePart[] | null {
-  const lines = text.split("\n");
-  const parts: PassageMessagePart[] = [];
-  // Joining a group's surrounding lines drops the newline formatPassageComment put on each side.
-  let textLines: string[] = [];
-  let found = false;
-  let index = 0;
-  while (index < lines.length) {
-    const group = lines[index] === "<passage-comment>" ? readGroup(lines, index) : null;
-    if (!group) {
-      textLines.push(lines[index]);
-      index += 1;
-      continue;
-    }
-    const before = textLines.join("\n");
-    if (before !== "") parts.push({ type: "text", text: before });
-    parts.push({ type: "comment", ...group.comment });
-    textLines = [];
-    found = true;
-    index = group.end;
-  }
-  if (!found) return null;
-  const rest = textLines.join("\n");
-  if (rest !== "") parts.push({ type: "text", text: rest });
-  return parts;
+export function formatPassageComment({ kind, quote, comment }: PassageComment): string {
+  const quoted = quote
+    .split("\n")
+    .map((line) => (line === "" ? ">" : `> ${line}`))
+    .join("\n");
+  return `\nComment on a ${SOURCE_LABEL[kind]} of the assistant's reply. Quoted text:\n${quoted}\n\nMy comment: ${comment.trim()}\n`;
 }

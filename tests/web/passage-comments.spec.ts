@@ -28,7 +28,12 @@ const SECOND_ITEM = "发送失败时保留草稿";
 const COMMENT = "关闭应用后还在吗？";
 const BEFORE = "前文。";
 const AFTER = "后文。";
-const SAVED = `${BEFORE}\n<passage-comment>\n<quote>\n${SECOND_ITEM}\n</quote>\n<comment>\n${COMMENT}\n</comment>\n</passage-comment>\n${AFTER}`;
+// Mirrors formatPassageComment in plugins/composer-enhancement/shared/passage-comments.ts.
+function group(kind: string, quote: string, comment: string): string {
+  const quoted = quote.split("\n").map((line) => (line === "" ? ">" : `> ${line}`)).join("\n");
+  return `\nComment on a ${kind} of the assistant's reply. Quoted text:\n${quoted}\n\nMy comment: ${comment}\n`;
+}
+const SAVED = `${BEFORE}${group("list item", SECOND_ITEM, COMMENT)}${AFTER}`;
 
 function trackSends(page: Page): string[] {
   const sent: string[] = [];
@@ -201,7 +206,7 @@ test("quotes the second list item of a streaming reply into one sent message", a
           return timeline.entries
             .map(({ item }) => item)
             .filter(
-              (item) => item.type === "user_message" && item.text.includes("<passage-comment>"),
+              (item) => item.type === "user_message" && item.text.includes("Comment on a "),
             )
             .map((item) => (item as { text: string }).text);
         },
@@ -211,25 +216,22 @@ test("quotes the second list item of a streaming reply into one sent message", a
     expect(SAVED).not.toContain("Save the draft before sending");
     expect(SAVED).not.toContain("Clear the draft after a successful send");
 
-    // One sent message, shown with a compact card that opens its own quote.
-    const sent = page.getByTestId("passage-message");
-    await expect(sent).toHaveCount(1, { timeout: 30_000 });
-    await expect(sent).toContainText(BEFORE);
-    await expect(sent).toContainText(AFTER);
-    await expect(sent.getByTestId("passage-comment-card")).toHaveCount(1);
-    await expect(sent).toContainText(COMMENT);
-    await expect(sent.getByTestId("passage-comment-quote")).toHaveCount(0);
-    await expect(sent).not.toContainText("<passage-comment>");
-    await sent.getByRole("button", { name: "View quoted passage" }).click();
-    await expect(sent.getByTestId("passage-comment-quote")).toHaveText(SECOND_ITEM);
-    await shot("sent-card-expanded");
-
+    // One sent message in the host's own row: quote and comment readable, nothing replaced.
+    const rowOf = () => page.getByTestId("user-message").filter({ hasText: COMMENT });
+    const expectRow = async () => {
+      await expect(rowOf()).toHaveCount(1, { timeout: 60_000 });
+      await expect(rowOf()).toContainText(BEFORE);
+      await expect(rowOf()).toContainText(AFTER);
+      await expect(rowOf()).toContainText(SECOND_ITEM);
+      await expect(rowOf()).toContainText("Comment on a list item of the assistant's reply");
+      await expect(rowOf()).not.toContainText("<passage-comment>");
+      await expect(page.getByTestId("passage-message")).toHaveCount(0);
+    };
+    await expectRow();
+    await shot("sent-row");
     await page.reload({ waitUntil: "domcontentloaded" });
-    const reloaded = page.getByTestId("passage-message");
-    await expect(reloaded).toHaveCount(1, { timeout: 60_000 });
-    await reloaded.getByRole("button", { name: "View quoted passage" }).click();
-    await expect(reloaded.getByTestId("passage-comment-quote")).toHaveText(SECOND_ITEM);
-    await shot("sent-card-after-reload");
+    await expectRow();
+    await shot("sent-row-after-reload");
     expect(sends).toEqual([SAVED]);
   } finally {
     await client.removePlugin(PLUGIN_ID).catch(() => undefined);
@@ -269,10 +271,6 @@ const MULTI_REPLY = [
   "",
   CLOSING,
 ].join("\n");
-
-function group(quote: string, comment: string): string {
-  return `\n<passage-comment>\n<quote>\n${quote}\n</quote>\n<comment>\n${comment}\n</comment>\n</passage-comment>\n`;
-}
 
 const ON_ITEM = "关闭应用后还在吗？";
 const ON_CODE = "空行之后为什么从 0 开始？";
@@ -392,29 +390,29 @@ test("comments on a list item, a code block and two identical passages travel in
 
     const saved =
       BEFORE +
-      group(SECOND_ITEM, ON_ITEM) +
-      group(MULTI_CODE_FENCE, ON_CODE) +
-      group(SAME, ON_PARAGRAPH) +
-      group(SAME, ON_SAME_ITEM) +
-      group(CLOSING, DROPPED) +
+      group("list item", SECOND_ITEM, ON_ITEM) +
+      group("code block", MULTI_CODE_FENCE, ON_CODE) +
+      group("paragraph", SAME, ON_PARAGRAPH) +
+      group("list item", SAME, ON_SAME_ITEM) +
+      group("paragraph", CLOSING, DROPPED) +
       AFTER;
     await expect.poll(() => draftText(input)).toBe(saved);
     expect(sends).toEqual([]);
     await shot("draft-with-five-comments");
 
-    // Keep editing the draft, then delete one whole comment group: the eight lines above the
-    // cursor's line, from its opening line to its closing line.
+    // Keep editing the draft, then delete one whole comment group: the four lines above the
+    // cursor's line: source cue, quote, blank line and comment.
     await page.keyboard.press("End");
     await page.keyboard.type(MORE);
     await page.keyboard.press("Home");
-    for (let line = 0; line < 8; line += 1) await page.keyboard.press("Shift+ArrowUp");
+    for (let line = 0; line < 4; line += 1) await page.keyboard.press("Shift+ArrowUp");
     await page.keyboard.press("Backspace");
     const message =
       BEFORE +
-      group(SECOND_ITEM, ON_ITEM) +
-      group(MULTI_CODE_FENCE, ON_CODE) +
-      group(SAME, ON_PARAGRAPH) +
-      group(SAME, ON_SAME_ITEM) +
+      group("list item", SECOND_ITEM, ON_ITEM) +
+      group("code block", MULTI_CODE_FENCE, ON_CODE) +
+      group("paragraph", SAME, ON_PARAGRAPH) +
+      group("list item", SAME, ON_SAME_ITEM) +
       `\n${AFTER}${MORE}`;
     await expect.poll(() => draftText(input)).toBe(message);
     await shot("draft-after-edit-and-delete");
@@ -434,91 +432,25 @@ test("comments on a list item, a code block and two identical passages travel in
     }
     expect(message).not.toContain(DROPPED);
 
-    // One sent message: its text, and one card per kept group in draft order, each opening alone.
-    const sent = page.getByTestId("passage-message");
-    await expect(sent).toHaveCount(1, { timeout: 30_000 });
-    const cardsOf = (scope: Locator) => scope.getByTestId("passage-comment-card");
-    const expectCards = async (scope: Locator) => {
-      await expect(cardsOf(scope)).toHaveCount(4);
-      for (const [index, text] of [ON_ITEM, ON_CODE, ON_PARAGRAPH, ON_SAME_ITEM].entries()) {
-        await expect(cardsOf(scope).nth(index)).toContainText(text);
-      }
-      await expect(scope).toContainText(BEFORE);
-      await expect(scope).toContainText(`${AFTER}${MORE}`);
-      await expect(scope).not.toContainText(DROPPED);
-      await expect(scope).not.toContainText("<passage-comment>");
-      await expect(scope.getByTestId("passage-comment-quote")).toHaveCount(0);
+    // One sent message in the host's own row: each kept group, in draft order, nothing else.
+    const expectRow = async () => {
+      const row = page.getByTestId("user-message").filter({ hasText: ON_ITEM });
+      await expect(row).toHaveCount(1, { timeout: 60_000 });
+      const text = await row.innerText();
+      const positions = [ON_ITEM, ON_CODE, ON_PARAGRAPH, ON_SAME_ITEM].map((part) => text.indexOf(part));
+      expect(positions.every((position) => position >= 0)).toBe(true);
+      expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+      await expect(row).toContainText(BEFORE);
+      await expect(row).toContainText(`${AFTER}${MORE}`);
+      await expect(row).not.toContainText(DROPPED);
+      await expect(row).not.toContainText("<passage-comment>");
+      await expect(page.getByTestId("passage-message")).toHaveCount(0);
     };
-    const open = async (scope: Locator, index: number) => {
-      await cardsOf(scope).nth(index).getByRole("button", { name: "View quoted passage" }).click();
-      return cardsOf(scope).nth(index).getByTestId("passage-comment-quote");
-    };
-    await expectCards(sent);
-
-    const codeQuote = await open(sent, 1);
-    await expect(sent.getByTestId("passage-comment-quote")).toHaveCount(1);
-    await copyCode(codeQuote, "const attempts = 3;");
-    await expect.poll(clipboard).toBe(MULTI_CODE);
-    await expect(await open(sent, 3)).toHaveText(SAME);
-    await expect(sent.getByTestId("passage-comment-quote")).toHaveCount(2);
-    await expect(cardsOf(sent).nth(2).getByTestId("passage-comment-quote")).toHaveCount(0);
-    await expect(await open(sent, 0)).toHaveText(SECOND_ITEM);
-    await shot("sent-cards-expanded");
-
+    await expectRow();
+    await shot("sent-row");
     await page.reload({ waitUntil: "domcontentloaded" });
-    const reloaded = page.getByTestId("passage-message");
-    await expect(reloaded).toHaveCount(1, { timeout: 60_000 });
-    await expectCards(reloaded);
-    await expect(await open(reloaded, 2)).toHaveText(SAME);
-    await expect(reloaded.getByTestId("passage-comment-quote")).toHaveCount(1);
-    await expect(cardsOf(reloaded).nth(2)).toContainText(ON_PARAGRAPH);
-    await shot("sent-cards-after-reload");
-
-    // Hand-written look-alikes and a broken group stay text; the real group beside them is a card.
-    await agent.client.waitForFinish(agent.agentId, 60_000);
-    await expect(page.getByTestId("passage-reply")).toHaveCount(2, { timeout: 30_000 });
-    const handwritten = [
-      "引文：发送失败时保留草稿",
-      "批注：这是手写的，不是卡片",
-      "<passage-comment>",
-      "<quote>",
-      "半截引文",
-      "</quote>",
-      "这一组没有批注，也没有结尾",
-      "收尾正文。",
-    ];
-    const input2 = page.getByRole("textbox", { name: "Message agent..." }).first();
-    await input2.click();
-    for (const [index, line] of handwritten.entries()) {
-      if (index > 0) await page.keyboard.press("Shift+Enter");
-      await page.keyboard.type(line);
-    }
-    const firstReply = page.getByTestId("passage-reply").first();
-    const itemButton = firstReply.getByRole("button", { name: `Quote: ${SECOND_ITEM}` });
-    await itemButton.hover();
-    await itemButton.click();
-    await editor.getByRole("textbox", { name: "Comment" }).fill("手写之后的真批注");
-    await editor.getByRole("button", { name: "Save to draft" }).click();
-    const mixed = handwritten.join("\n") + group(SECOND_ITEM, "手写之后的真批注");
-    await expect.poll(() => draftText(input2)).toBe(mixed);
-    await input2.focus();
-    await page.keyboard.press("Enter");
-    await expect.poll(() => sends.length).toBe(2);
-    // The host drops the draft's trailing newline when it sends.
-    const mixedSent = mixed.trimEnd();
-    expect(sends[1]).toBe(mixedSent);
-    await expect
-      .poll(received, { timeout: 30_000 })
-      .toEqual(["Explain draft handling.", message, mixedSent]);
-    const last = page.getByTestId("passage-message").nth(1);
-    await expect(page.getByTestId("passage-message")).toHaveCount(2, { timeout: 30_000 });
-    await expect(cardsOf(last)).toHaveCount(1);
-    await expect(cardsOf(last)).toContainText("手写之后的真批注");
-    for (const line of handwritten) {
-      await expect(last).toContainText(line);
-    }
-    await expect(await open(last, 0)).toHaveText(SECOND_ITEM);
-    await shot("handwritten-and-broken-stay-text");
+    await expectRow();
+    await shot("sent-row-after-reload");
   } finally {
     await client.removePlugin(PLUGIN_ID).catch(() => undefined);
     await client

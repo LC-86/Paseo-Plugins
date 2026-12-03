@@ -60,7 +60,8 @@ const SECOND_ITEM = "发送失败时保留草稿";
 const COMMENT = "关闭应用后还在吗？";
 const BEFORE = "前文。";
 const AFTER = "后文。";
-const SAVED = `${BEFORE}\n<passage-comment>\n<quote>\n${SECOND_ITEM}\n</quote>\n<comment>\n${COMMENT}\n</comment>\n</passage-comment>\n${AFTER}`;
+// Mirrors formatPassageComment in plugins/composer-enhancement/shared/passage-comments.ts.
+const SAVED = `${BEFORE}\nComment on a list item of the assistant's reply. Quoted text:\n> ${SECOND_ITEM}\n\nMy comment: ${COMMENT}\n${AFTER}`;
 
 const quoteName = (passage) => new RegExp(`^(Quote|引用)[:：] ?${passage}$`);
 
@@ -363,16 +364,13 @@ try {
   assert.ok(!SAVED.includes(FIRST_ITEM) && !SAVED.includes("Clear the draft"));
 
   const assertSentCard = async (stage) => {
-    const sent = page.getByTestId("passage-message");
+    const sent = page.getByTestId("user-message").filter({ hasText: COMMENT });
     await expect(sent).toHaveCount(1, { timeout: 60_000 });
     await expect(sent).toContainText(BEFORE);
     await expect(sent).toContainText(AFTER);
-    await expect(sent).toContainText(COMMENT);
+    await expect(sent).toContainText(SECOND_ITEM);
     await expect(sent).not.toContainText("<passage-comment>");
-    await expect(sent.getByTestId("passage-comment-card")).toHaveCount(1);
-    await expect(sent.getByTestId("passage-comment-quote")).toHaveCount(0);
-    await sent.getByRole("button", { name: /^(View quoted passage|查看引文)$/ }).click();
-    await expect(sent.getByTestId("passage-comment-quote")).toHaveText(SECOND_ITEM);
+    await expect(page.getByTestId("passage-message")).toHaveCount(0);
     await sent.scrollIntoViewIfNeeded();
     await shot(`sent-card-${stage}`);
   };

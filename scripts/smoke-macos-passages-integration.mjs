@@ -80,8 +80,9 @@ const BEFORE = "前文。";
 const AFTER = "后文。";
 const ON_ITEM = "关闭应用后还在吗？";
 const ON_CODE = "空行之后为什么从 0 开始？";
-const group = (quote, comment) =>
-  `\n<passage-comment>\n<quote>\n${quote}\n</quote>\n<comment>\n${comment}\n</comment>\n</passage-comment>\n`;
+// Mirrors formatPassageComment in plugins/composer-enhancement/shared/passage-comments.ts.
+const group = (kind, quote, comment) =>
+  `\nComment on a ${kind} of the assistant's reply. Quoted text:\n${quote.split("\n").map((line) => (line === "" ? ">" : `> ${line}`)).join("\n")}\n\nMy comment: ${comment}\n`;
 
 const cli = async (...args) =>
   JSON.parse(
@@ -395,7 +396,7 @@ try {
     await expect.poll(draftText).toBe(`${BEFORE}${AFTER}`);
     await comment(quoteButton(ITEM), "item", ON_ITEM, { cancelFirst: true });
     await comment(quoteButton("function retry(send: () => boolean) {"), "code", ON_CODE);
-    const saved = BEFORE + group(ITEM, ON_ITEM) + group(FENCE, ON_CODE) + AFTER;
+    const saved = BEFORE + group("list item", ITEM, ON_ITEM) + group("code block", FENCE, ON_CODE) + AFTER;
     await expect.poll(draftText).toBe(saved);
     await shot("A-draft-two-comments");
     assert.deepEqual(admitted().map(text), ["Explain draft handling."]);
@@ -404,23 +405,17 @@ try {
     await expect.poll(() => admitted().map(text), { timeout: 30_000 }).toEqual(["Explain draft handling.", saved]);
     assert.deepEqual(await agentFixture("received", { agentId }), ["Explain draft handling.", saved]);
     await agentFixture("wait", { agentId });
-    const cards = (scope) => scope.getByTestId("passage-comment-card");
     const check = async (stage) => {
-      const sent = page.getByTestId("passage-message");
+      const sent = page.getByTestId("user-message").filter({ hasText: ON_ITEM });
       await expect(sent).toHaveCount(1, { timeout: 60_000 });
-      await expect(cards(sent)).toHaveCount(2);
-      await expect(cards(sent).nth(0)).toContainText(ON_ITEM);
-      await expect(cards(sent).nth(1)).toContainText(ON_CODE);
+      await expect(sent).toContainText(ON_CODE);
+      await expect(sent).toContainText(ITEM);
+      await expect(sent).toContainText("Comment on a list item of the assistant's reply");
+      await expect(sent).toContainText("Comment on a code block of the assistant's reply");
       await expect(sent).not.toContainText("<passage-comment>");
-      await cards(sent).nth(1).getByRole("button", { name: /^(View quoted passage|查看引文)$/ }).click();
-      await expect(sent.getByTestId("passage-comment-quote")).toHaveCount(1);
-      await copyCode(cards(sent).nth(1).getByTestId("passage-comment-quote"), "const attempts = 3;");
-      await expect.poll(clipboard).toBe(CODE);
-      await cards(sent).nth(0).getByRole("button", { name: /^(View quoted passage|查看引文)$/ }).click();
-      await expect(cards(sent).nth(0).getByTestId("passage-comment-quote")).toHaveText(ITEM);
-      await expect(sent.getByTestId("passage-comment-quote")).toHaveCount(2);
+      await expect(page.getByTestId("passage-message")).toHaveCount(0);
       await sent.scrollIntoViewIfNeeded();
-      await shot(`A-cards-${stage}`);
+      await shot(`A-sent-${stage}`);
     };
     await check("sent");
     await page.reload();
@@ -438,8 +433,8 @@ try {
     assert.equal(base.previews, 2);
     await comment(quoteButton(ITEM), "item", ON_ITEM, { cancelFirst: true });
     const saved = await snapshot();
-    await expect.poll(draftText).toContain(group(ITEM, ON_ITEM));
-    assert.equal(saved.text.replace(`${BEFORE}${group(ITEM, ON_ITEM)}${AFTER}`, `${BEFORE}${AFTER}`), base.text);
+    await expect.poll(draftText).toContain(group("list item", ITEM, ON_ITEM));
+    assert.equal(saved.text.replace(`${BEFORE}${group("list item", ITEM, ON_ITEM)}${AFTER}`, `${BEFORE}${AFTER}`), base.text);
     assert.deepEqual({ ...saved, text: "" }, { ...base, text: "" });
     await shot("B-draft-with-comment");
     // Reopen on the same device.
@@ -474,35 +469,33 @@ try {
     const [, last] = admitted();
     assert.equal(admitted().length, 2);
     assert.equal(prompts().filter((entry) => entry.rejected).length, 1);
-    assert.ok(text(last).includes(group(ITEM, ON_ITEM)));
-    assert.equal(text(last).split("<passage-comment>").length, 2);
+    assert.ok(text(last).includes(group("list item", ITEM, ON_ITEM)));
+    assert.equal(text(last).split("Comment on a ").length, 2, "exactly one comment group");
     assert.deepEqual(images(last), [sha(RED), sha(BLUE)], "two distinguishable images, in order, same bytes");
     assert.deepEqual(last.parts.map((part) => part.type).filter((t) => t !== "image"), ["text"]);
     await agentFixture("wait", { agentId });
     const retryTimeline = await agentFixture("received", { agentId });
 
     const observe = async (stage) => {
-      const rows = page.getByTestId("passage-message");
-      const sent = rows.last();
+      const rows = page.getByTestId("user-message").filter({ hasText: ON_ITEM });
       // Test the latest visible turn; the timeline can virtualize rows above/below the viewport.
       await page.mouse.move(700, 500);
       await page.mouse.wheel(0, 3000);
-      const visible = await sent.waitFor({ state: "visible", timeout: 12_000 }).then(() => true, () => false);
+      const visible = await rows.last().waitFor({ state: "visible", timeout: 12_000 }).then(() => true, () => false);
       if (!visible) {
-        await shot(`B-no-card-${stage}`);
-        return { messageRows: await rows.count(), cards: 0, hostRowsWithComment: await page.getByTestId("user-message").filter({ hasText: ON_ITEM }).count() };
+        await shot(`B-no-row-${stage}`);
+        return { rowsWithComment: await rows.count(), visible: false };
       }
-      await expect(sent.getByTestId("passage-comment-card")).toHaveCount(1);
-      await expect(sent).toContainText(ON_ITEM);
-      await sent.getByRole("button", { name: /^(View quoted passage|查看引文)$/ }).click();
-      await expect(sent.getByTestId("passage-comment-quote")).toHaveText(ITEM);
+      const sent = rows.last();
+      await expect(sent).toContainText(ITEM);
       await shot(`B-sent-${stage}`);
       return {
-        messageRows: await rows.count(),
-        cards: await sent.getByTestId("passage-comment-card").count(),
+        rowsWithComment: await rows.count(),
+        visible: true,
+        quoted: (await sent.innerText()).includes(ITEM),
+        cards: await page.getByTestId("passage-message").count(),
         inlineReferences: await referenceOrder(sent, true),
         inlineImages: await sent.getByTestId("sent-inline-image").count(),
-        hostRowsWithComment: await page.getByTestId("user-message").filter({ hasText: ON_ITEM }).count(),
       };
     };
     const sentView = await observe("sent");
@@ -510,14 +503,14 @@ try {
     await expect(composer()).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
     const reloadedView = await observe("reloaded");
     const actual = { afterRefusal, retryTimeline, sentView, reloadedView };
-    const expectedView = { messageRows: 1, cards: 1, inlineReferences: MIXED_ORDER, inlineImages: 2, hostRowsWithComment: 0 };
+    const expectedView = { rowsWithComment: 1, visible: true, quoted: true, cards: 0, inlineReferences: MIXED_ORDER, inlineImages: 2 };
     const expected = {
       afterRefusal: { timelineTexts: ["Explain draft handling."], cardsInTimeline: 0 },
       retryTimeline: ["Explain draft handling.", text(last)],
       sentView: expectedView, reloadedView: expectedView,
     };
     await writeFile(path.join(artifacts, "B-fidelity.json"), JSON.stringify({ actual, expected }, null, 2));
-    assert.deepEqual(actual, expected, "no rejected row or duplicate on retry; images and references shown with the card");
+    assert.deepEqual(actual, expected, "no rejected row or duplicate on retry; one history row with quote, comment, images and references");
     return { sentView, reloadedView };
   });
 
@@ -551,14 +544,13 @@ try {
     assert.deepEqual(images(admitted().at(-1)), [sha(RED), sha(BLUE)]);
     await agentFixture("wait", { agentId });
     await page.reload();
-    const row = page.getByTestId("passage-message");
+    const row = page.getByTestId("user-message").filter({ hasText: ON_ITEM });
     await expect(row).toHaveCount(1, { timeout: 30_000 });
-    await row.getByRole("button", { name: /^(View quoted passage|查看引文)$/ }).click();
-    await expect(row.getByTestId("passage-comment-quote")).toHaveText(ITEM);
-    const view = { cards: await row.getByTestId("passage-comment-card").count(), inline: await referenceOrder(row, true), images: await row.getByTestId("sent-inline-image").count() };
+    await expect(row).toContainText(ITEM);
+    const view = { cards: await page.getByTestId("passage-message").count(), inline: await referenceOrder(row, true), images: await row.getByTestId("sent-inline-image").count() };
     await shot("D-mixed-first-send-reloaded");
     await writeFile(path.join(artifacts, "D-view.json"), JSON.stringify(view, null, 2));
-    assert.deepEqual(view, { cards: 1, inline: MIXED_ORDER, images: 2 });
+    assert.deepEqual(view, { cards: 0, inline: MIXED_ORDER, images: 2 });
   });
 } catch (error) {
   await page?.screenshot({ path: path.join(artifacts, "setup-failure.png") }).catch(() => {});

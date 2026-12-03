@@ -12,7 +12,6 @@ import { Platform, Pressable, Text, View } from "react-native";
 import { z } from "zod";
 import {
   formatPassageComment,
-  parsePassageComments,
   segmentPassages,
   type PassageBlock,
 } from "../shared/passage-comments";
@@ -27,8 +26,6 @@ const messages = defineTranslations({
       commentPlaceholder: "Write a comment…",
       cancel: "Cancel",
       save: "Save to draft",
-      viewQuote: "View quoted passage",
-      hideQuote: "Hide quoted passage",
       noComposer: "Open this agent's composer to save a comment.",
     },
     "zh-CN": {
@@ -39,28 +36,16 @@ const messages = defineTranslations({
       commentPlaceholder: "写下批注…",
       cancel: "取消",
       save: "保存到草稿",
-      viewQuote: "查看引文",
-      hideQuote: "收起引文",
       noComposer: "请先打开该智能体的输入框再保存批注。",
     },
   },
 });
 
 const REPLY_KIND = "passage-reply";
-const MESSAGE_KIND = "passage-message";
 
 const replySchema = z.object({
   text: z.string(),
   phase: z.enum(["streaming", "complete"]),
-});
-
-const messageSchema = z.object({
-  parts: z.array(
-    z.union([
-      z.object({ type: z.literal("text"), text: z.string() }),
-      z.object({ type: z.literal("comment"), quote: z.string(), comment: z.string() }),
-    ]),
-  ),
 });
 
 const isWeb = Platform.OS === "web";
@@ -277,7 +262,7 @@ function PassageReply({
               onCancel={() => setOpen(null)}
               onSave={(comment) => {
                 if (!composer) return;
-                composer.insertText(formatPassageComment({ quote, comment }));
+                composer.insertText(formatPassageComment({ kind: openBlock?.kind ?? "other", quote, comment }));
                 setOpen(null);
                 void composer.focus().catch(() => undefined);
               }}
@@ -289,98 +274,7 @@ function PassageReply({
   );
 }
 
-function CommentCard({
-  theme,
-  quote,
-  comment,
-}: {
-  theme: PluginTheme;
-  quote: string;
-  comment: string;
-}) {
-  const { t } = useTranslation(messages);
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <View
-      testID="passage-comment-card"
-      style={{
-        alignSelf: "stretch",
-        gap: 6,
-        padding: 10,
-        borderRadius: 10,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
-      }}
-    >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Icon name="MessageSquareQuote" size={14} color={theme.colors.foregroundMuted} />
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("comment")}</Text>
-      </View>
-      <Text selectable style={{ color: theme.colors.foreground, fontSize: 15 }}>
-        {comment}
-      </Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        onPress={() => setExpanded((value) => !value)}
-        style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4 }}
-      >
-        <Icon
-          name={expanded ? "ChevronDown" : "ChevronRight"}
-          size={14}
-          color={theme.colors.accent}
-        />
-        <Text style={{ color: theme.colors.accent, fontSize: 13 }}>
-          {expanded ? t("hideQuote") : t("viewQuote")}
-        </Text>
-      </Pressable>
-      {expanded ? (
-        <View
-          testID="passage-comment-quote"
-          style={{ borderLeftWidth: 3, borderLeftColor: theme.colors.border, paddingLeft: 8 }}
-        >
-          <Markdown>{quote}</Markdown>
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-function PassageMessage({ item, theme }: PluginTimelineItemProps<z.output<typeof messageSchema>>) {
-  return (
-    <View
-      testID="passage-message"
-      style={{ flexDirection: "row", justifyContent: "flex-end", marginVertical: 16 }}
-    >
-      <View
-        style={{
-          maxWidth: "100%",
-          flexShrink: 1,
-          gap: 8,
-          padding: 14,
-          borderRadius: 16,
-          borderTopRightRadius: 4,
-          backgroundColor: theme.colors.surface2,
-        }}
-      >
-        {item.data.parts.map((part, index) =>
-          part.type === "text" ? (
-            part.text.trim() === "" ? null : (
-              <Text key={index} selectable style={{ color: theme.colors.foreground, fontSize: 15 }}>
-                {part.text.replace(/^\n+|\n+$/g, "")}
-              </Text>
-            )
-          ) : (
-            <CommentCard key={index} theme={theme} quote={part.quote} comment={part.comment} />
-          ),
-        )}
-      </View>
-    </View>
-  );
-}
-
-/** Quote buttons on assistant replies, and cards for the comments in sent messages. */
+/** Quote buttons on assistant replies. Sent messages stay host rows, so images and inline references remain. */
 export function addPassageComments(client: PluginClientContext): () => void {
   const removers = [
     client.addTimelineTransformer({
@@ -400,21 +294,6 @@ export function addPassageComments(client: PluginClientContext): () => void {
       version: 1,
       schema: replySchema,
       Component: PassageReply,
-    }),
-    client.addTimelineTransformer({
-      id: "passage-message",
-      query: { itemType: "user_message" },
-      transform({ item }) {
-        const parts = parsePassageComments(item.text);
-        if (!parts) return undefined;
-        return { items: [{ type: "plugin", kind: MESSAGE_KIND, version: 1, data: { parts } }] };
-      },
-    }),
-    client.addTimelineRenderer({
-      kind: MESSAGE_KIND,
-      version: 1,
-      schema: messageSchema,
-      Component: PassageMessage,
     }),
   ];
   return () => {

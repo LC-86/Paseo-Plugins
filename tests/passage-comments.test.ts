@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   formatPassageComment,
-  parsePassageComments,
   segmentPassages,
 } from "../plugins/composer-enhancement/shared/passage-comments.ts";
 
@@ -100,31 +99,30 @@ test("headings and rules render but are not quotable", () => {
   );
 });
 
-test("a saved comment is readable text that parses back to the quote and the comment", () => {
+test("a saved comment is readable text with a source cue, the quote snapshot and the comment", () => {
   const block = formatPassageComment({
+    kind: "listItem",
     quote: "发送失败时保留草稿",
-    comment: "关闭应用后还在吗？",
+    comment: " 关闭应用后还在吗？ ",
   });
-  assert.match(block, /发送失败时保留草稿/);
-  assert.match(block, /关闭应用后还在吗？/);
-  const message = `前文${block}后文`;
-  assert.deepEqual(parsePassageComments(message), [
-    { type: "text", text: "前文" },
-    { type: "comment", quote: "发送失败时保留草稿", comment: "关闭应用后还在吗？" },
-    { type: "text", text: "后文" },
-  ]);
+  assert.equal(
+    block,
+    "\nComment on a list item of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n",
+  );
 });
 
-test("code keeps newlines and indentation through format and parse", () => {
-  const quote = "```ts\nfunction retry() {\n  return send();\n}\n```";
-  const parsed = parsePassageComments(formatPassageComment({ quote, comment: "为什么重试？" }));
-  assert.deepEqual(parsed, [{ type: "comment", quote, comment: "为什么重试？" }]);
+test("code keeps newlines, indentation and blank lines inside the block quote", () => {
+  const quote = "```ts\nfunction retry() {\n\n  return send();\n}\n```";
+  const block = formatPassageComment({ kind: "code", quote, comment: "为什么重试？" });
+  assert.match(block, /of the assistant's reply\. Quoted text:\n> ```ts\n> function retry\(\) \{\n>\n>   return send\(\);\n> \}\n> ```\n\nMy comment: 为什么重试？\n$/);
+  assert.match(block, /code block/);
 });
 
-test("hand-written labels are not passage comments", () => {
-  assert.equal(parsePassageComments("引文：发送失败时保留草稿\n批注：关闭应用后还在吗？"), null);
-  assert.equal(parsePassageComments("<quote>\nx\n</quote>"), null);
-  assert.equal(parsePassageComments("plain message"), null);
+test("no markup tags are sent, so the host keeps rendering the message row", () => {
+  assert.doesNotMatch(
+    formatPassageComment({ kind: "paragraph", quote: "A", comment: "一" }),
+    /<\/?(passage-comment|quote|comment)>/,
+  );
 });
 
 // #22: several comments in one message.
@@ -172,77 +170,6 @@ test("a paragraph, the second list item and a multi-line code block each quote o
   ]);
 });
 
-test("two comments in one draft come back in order, each with its own quote", () => {
-  const message =
-    "请看两处：" +
-    formatPassageComment({ quote: "发送失败时保留草稿", comment: "关闭应用后还在吗？" }) +
-    "另外，" +
-    formatPassageComment({ quote: MIXED_CODE, comment: "空行之后为什么从 0 开始？" }) +
-    "谢谢。";
-  assert.deepEqual(parsePassageComments(message), [
-    { type: "text", text: "请看两处：" },
-    { type: "comment", quote: "发送失败时保留草稿", comment: "关闭应用后还在吗？" },
-    { type: "text", text: "另外，" },
-    { type: "comment", quote: MIXED_CODE, comment: "空行之后为什么从 0 开始？" },
-    { type: "text", text: "谢谢。" },
-  ]);
-});
-
-test("comments saved back to back stay two comments with nothing between them", () => {
-  const message =
-    "前文" +
-    formatPassageComment({ quote: "A", comment: "一" }) +
-    formatPassageComment({ quote: "B", comment: "二" }) +
-    "后文";
-  assert.deepEqual(parsePassageComments(message), [
-    { type: "text", text: "前文" },
-    { type: "comment", quote: "A", comment: "一" },
-    { type: "comment", quote: "B", comment: "二" },
-    { type: "text", text: "后文" },
-  ]);
-});
-
-test("the same quote commented twice stays two comments, each with its own comment", () => {
-  const quote = "重试只在请求失败时发生。";
-  const message =
-    formatPassageComment({ quote, comment: "这里指正文" }) +
-    formatPassageComment({ quote, comment: "这里指列表" });
-  assert.deepEqual(parsePassageComments(message), [
-    { type: "comment", quote, comment: "这里指正文" },
-    { type: "comment", quote, comment: "这里指列表" },
-  ]);
-});
-
-test("a comment group the user broke stays as text and does not swallow the next group", () => {
-  const broken = formatPassageComment({ quote: "A", comment: "一" }).replace("</comment>\n", "");
-  const message = `前文${broken}中间${formatPassageComment({ quote: "B", comment: "二" })}后文`;
-  assert.deepEqual(parsePassageComments(message), [
-    { type: "text", text: `前文${broken}中间` },
-    { type: "comment", quote: "B", comment: "二" },
-    { type: "text", text: "后文" },
-  ]);
-});
-
-test("a group that opens but never closes stays as text with everything after it", () => {
-  const message = "前文\n<passage-comment>\n<quote>\nA\n</quote>\n<comment>\n一\n后文";
-  assert.equal(parsePassageComments(message), null);
-});
-
-test("a quote whose own lines look like the closing tags is kept as text, not cut short", () => {
-  const quote = "```xml\n</quote>\n<comment>\nx\n```";
-  const message = `前文${formatPassageComment({ quote, comment: "这是什么？" })}后文`;
-  assert.equal(parsePassageComments(message), null);
-});
-
-test("tags that do not sit on their own lines are ordinary text", () => {
-  assert.equal(
-    parsePassageComments(
-      "前文<passage-comment>\n<quote>\nA\n</quote>\n<comment>\n一\n</comment>\n</passage-comment>",
-    ),
-    null,
-  );
-});
-
 test("two passages with the same words are two quotable blocks in reply order", () => {
   const blocks = quotable("重试只在请求失败时发生。\n\n- 先保存\n- 重试只在请求失败时发生。");
   assert.deepEqual(
@@ -255,10 +182,17 @@ test("two passages with the same words are two quotable blocks in reply order", 
   );
 });
 
-test("a group at the very end still parses after the host trims the trailing newline", () => {
-  const message = `前文${formatPassageComment({ quote: "A", comment: "一" })}`.trimEnd();
-  assert.deepEqual(parsePassageComments(message), [
-    { type: "text", text: "前文" },
-    { type: "comment", quote: "A", comment: "一" },
-  ]);
+
+test("two comments saved in one draft stay in order, each paired with its own quote", () => {
+  const message =
+    "请看两处：" +
+    formatPassageComment({ kind: "listItem", quote: "发送失败时保留草稿", comment: "关闭应用后还在吗？" }) +
+    "另外，" +
+    formatPassageComment({ kind: "code", quote: MIXED_CODE, comment: "空行之后为什么从 0 开始？" }) +
+    "谢谢。";
+  const first = message.indexOf("> 发送失败时保留草稿");
+  const firstComment = message.indexOf("My comment: 关闭应用后还在吗？");
+  const second = message.indexOf("> ```ts");
+  const secondComment = message.indexOf("My comment: 空行之后为什么从 0 开始？");
+  assert.ok(0 < first && first < firstComment && firstComment < second && second < secondComment);
 });

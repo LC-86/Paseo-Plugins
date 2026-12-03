@@ -457,8 +457,13 @@ try {
     await delay(3000);
     assert.equal(prompts().filter((entry) => entry.rejected).length, 1, "refused exactly once, no automatic resend");
     assert.deepEqual(admitted().map(text), ["Explain draft handling."], "provider admitted nothing new");
-    assert.deepEqual(await agentFixture("received", { agentId }), ["Explain draft handling."]);
-    await expect(page.getByTestId("passage-message")).toHaveCount(0);
+    // The daemon timeline and the provider's admission log are independent boundaries.
+    // Preserve discrepancies but still exercise the actual retry and observe the sent row.
+    const afterRefusal = {
+      timelineTexts: await agentFixture("received", { agentId }),
+      cardsInTimeline: await page.getByTestId("passage-message").count(),
+    };
+    await writeFile(path.join(artifacts, "B-refusal.json"), JSON.stringify(afterRefusal, null, 2));
     assert.deepEqual(await snapshot(), saved);
 
     await rm(REJECT_FILE, { force: true });
@@ -474,17 +479,19 @@ try {
     assert.deepEqual(images(last), [sha(RED), sha(BLUE)], "two distinguishable images, in order, same bytes");
     assert.deepEqual(last.parts.map((part) => part.type).filter((t) => t !== "image"), ["text"]);
     await agentFixture("wait", { agentId });
-    assert.deepEqual((await agentFixture("received", { agentId })).slice(1), [text(last)]);
+    const retryTimeline = await agentFixture("received", { agentId });
 
     const observe = async (stage) => {
-      const sent = page.getByTestId("passage-message");
-      await expect(sent).toHaveCount(1, { timeout: 60_000 });
+      const rows = page.getByTestId("passage-message");
+      const sent = rows.last();
+      await expect(sent).toBeVisible({ timeout: 60_000 });
       await expect(sent.getByTestId("passage-comment-card")).toHaveCount(1);
       await expect(sent).toContainText(ON_ITEM);
       await sent.getByRole("button", { name: /^(View quoted passage|查看引文)$/ }).click();
       await expect(sent.getByTestId("passage-comment-quote")).toHaveText(ITEM);
       await shot(`B-sent-${stage}`);
       return {
+        messageRows: await rows.count(),
         cards: await sent.getByTestId("passage-comment-card").count(),
         inlineReferences: await referenceOrder(sent, true),
         inlineImages: await sent.getByTestId("sent-inline-image").count(),
@@ -495,10 +502,15 @@ try {
     await page.reload();
     await expect(composer()).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
     const reloadedView = await observe("reloaded");
-    await writeFile(path.join(artifacts, "B-fidelity.json"), JSON.stringify({ sentView, reloadedView, expected: MIXED_ORDER }, null, 2));
-    // AC4: the same message still shows the card AND the original images and references.
-    assert.deepEqual(reloadedView.inlineReferences, MIXED_ORDER, "original images and inline references shown with the card");
-    assert.equal(reloadedView.inlineImages, 2);
+    const actual = { afterRefusal, retryTimeline, sentView, reloadedView };
+    const expectedView = { messageRows: 1, cards: 1, inlineReferences: MIXED_ORDER, inlineImages: 2, hostRowsWithComment: 0 };
+    const expected = {
+      afterRefusal: { timelineTexts: ["Explain draft handling."], cardsInTimeline: 0 },
+      retryTimeline: ["Explain draft handling.", text(last)],
+      sentView: expectedView, reloadedView: expectedView,
+    };
+    await writeFile(path.join(artifacts, "B-fidelity.json"), JSON.stringify({ actual, expected }, null, 2));
+    assert.deepEqual(actual, expected, "no rejected row or duplicate on retry; images and references shown with the card");
     return { sentView, reloadedView };
   });
 

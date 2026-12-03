@@ -1,0 +1,65 @@
+{
+  "expected": "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 这一步也会保留图片吗？\n\nComment on item 2 of 3 in list 1, under \"Retry rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 可以隔多久再试？\n后文。",
+  "history": [
+    {
+      "messageId": "efd0cd59-3a1f-476a-9c19-20363c5b9e8c",
+      "clientMessageId": "efd0cd59-3a1f-476a-9c19-20363c5b9e8c",
+      "text": "Explain draft handling."
+    },
+    {
+      "messageId": "msg_1796287856706_9hydelmu3",
+      "clientMessageId": "msg_1796287856706_9hydelmu3",
+      "text": "调查员  看图 然后 /review first /summarize second 前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 这一步也会保留图片吗？\n\nComment on item 2 of 3 in list 1, under \"Retry rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 可以隔多久再试？\n后文。"
+    }
+  ],
+  "sent": {
+    "stage": "sent",
+    "file": "G-sent.png",
+    "sha256": "8ed954b98d6e4a1a2e39b62ba5213e21f18a210bd32796316ad4fda1ee9fff26",
+    "centers": [
+      [
+        508,
+        258
+      ],
+      [
+        909,
+        258
+      ]
+    ],
+    "order": [
+      "mac-investigator",
+      "image:red.png",
+      "skill:review",
+      "skill:summarize",
+      "image:blue.png"
+    ],
+    "rowText": "调查员  看图\nred.png\n69 B\n 然后  review first  summarize second \nblue.png\n69 B\n前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 这一步也会保留图片吗？\n\nComment on item 2 of 3 in list 1, under \"Retry rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 可以隔多久再试？\n后文。\n4:50 PM",
+    "messageId": "msg_1796287856706_9hydelmu3",
+    "documentTimeOrigin": 1796287854436.6
+  },
+  "reloaded": {
+    "stage": "reloaded",
+    "file": "G-reloaded.png",
+    "sha256": "43221c774fe1c6fdfc83c510be8a79f968df3d7d37687e72507c9d585b7f1ea5",
+    "centers": [
+      [
+        508,
+        258
+      ],
+      [
+        909,
+        258
+      ]
+    ],
+    "order": [
+      "mac-investigator",
+      "image:red.png",
+      "skill:review",
+      "skill:summarize",
+      "image:blue.png"
+    ],
+    "rowText": "调查员  看图\nred.png\n69 B\n 然后  review first  summarize second \nblue.png\n69 B\n前文。\nComment on item 2 of 3 in list 2, under \"Cleanup rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 这一步也会保留图片吗？\n\nComment on item 2 of 3 in list 1, under \"Retry rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 可以隔多久再试？\n后文。\n4:50 PM",
+    "messageId": "msg_1796287856706_9hydelmu3",
+    "documentTimeOrigin": 1796287857393.6
+  }
+}

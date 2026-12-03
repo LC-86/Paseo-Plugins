@@ -48,6 +48,8 @@ try {
   execFileSync("ditto", ["-c", "-k", "--keepParent", app, path.join(stage, "candidate.zip")]);
   const script = "smoke-macos-passages-integration.mjs";
   await cp(path.join(scripts, script), path.join(stage, script));
+  const verdictModule = 'retry-verdicts.mjs';
+  await cp(path.join(scripts, verdictModule), path.join(stage, verdictModule));
   const filter = { recursive: true, filter: (s) => !["node_modules", ".git"].includes(path.basename(s)) };
   await cp(path.join(scripts, "../plugins/composer-enhancement"), path.join(stage, "plugin"), filter);
   await cp(path.join(scripts, "../tests/web-fixtures/prompt-recorder-provider"), path.join(stage, "recorder"), filter);
@@ -58,6 +60,7 @@ try {
     pluginSha256: await dirSha(path.join(stage, "plugin")),
     recorderSha256: await dirSha(path.join(stage, "recorder")),
     smokeSha256: await sha(path.join(stage, script)),
+    retryVerdictsSha256: await sha(path.join(stage, verdictModule)),
     archiveSha256: await sha(path.join(stage, "candidate.zip")),
     project: { head: git("rev-parse", "HEAD"), dirty: git("status", "--porcelain", "--", "..") !== "" },
   };

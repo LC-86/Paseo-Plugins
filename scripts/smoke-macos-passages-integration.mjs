@@ -274,6 +274,19 @@ async function startClient() {
   await page.setViewportSize({ width: 1100, height: 820 });
 }
 
+// Paseo 0.19 asks each app once to allow every installed plugin with client code.
+let pluginsAllowed = false;
+async function allowPlugins() {
+  if (pluginsAllowed) return;
+  const approval = page.getByTestId("plugin-execution-approval");
+  await approval.waitFor({ state: "visible", timeout: 15_000 }).catch(() => {});
+  while (await approval.isVisible()) {
+    await approval.getByRole("button", { name: /^(Allow|允许)$/ }).click();
+    await approval.waitFor({ state: "visible", timeout: 3_000 }).catch(() => {});
+  }
+  pluginsAllowed = true;
+}
+
 let projectCount = 0;
 async function makeAgent(title) {
   const project = path.join(fixture, `project-${(projectCount += 1)}`);
@@ -306,6 +319,7 @@ async function makeAgent(title) {
     : `b64_${Buffer.from(workspaceId).toString("base64url")}`;
   const route = `paseo://app/h/${encodeURIComponent(serverId)}/workspace/${segment}?open=${encodeURIComponent("agent:" + agentId)}`;
   await page.goto(route);
+  await allowPlugins();
   await expect(composer()).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
   const url = page.url();
   await agentFixture("send", { agentId, text: "Explain draft handling." });

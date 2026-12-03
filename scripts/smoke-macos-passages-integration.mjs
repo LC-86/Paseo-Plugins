@@ -462,7 +462,7 @@ try {
     await shot("B-draft-after-reload");
     // AC2: the reopened draft is really editable and deletable, then back to the pending state.
     await composer().click();
-    await page.keyboard.press("Control+End");
+    await page.keyboard.press("Meta+ArrowDown");
     await page.keyboard.insertText("!");
     await expect.poll(draftText).toBe(`${saved.text}!`);
     await page.keyboard.press("Backspace");

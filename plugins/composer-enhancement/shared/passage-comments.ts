@@ -1,276 +1,171 @@
-/**
- * Passage comments: a user's comment on one paragraph, list item or code block of an assistant
- * reply. The reply is cut into the blocks it renders as; a saved comment travels as plain prompt
- * text that both the agent and the sent-message card read.
- */
+import { parseBlocks, type BlockNode } from "./vendor/markdown.js";
 
 export type PassageKind = "paragraph" | "listItem" | "code" | "other";
-
-/**
- * Where a passage sits in the reply, read from the reply itself so that two passages with the
- * same words stay apart: the nearest heading above it, its ordinal among blocks of its kind, and
- * for a list item the list it belongs to and its place in that list.
- */
 export interface PassageLocation {
-  /** Text of the nearest heading above the passage, or null before any heading. */
   heading: string | null;
-  /** 1-based position among the reply's blocks of the same kind (a list item counts per list). */
   ordinal: number;
-  /** 1-based list number in the reply and the item's 1-based place within that list. */
   list: { index: number; item: number; items: number } | null;
 }
-
 export interface PassageBlock {
   kind: PassageKind;
-  /** Markdown that renders this block on its own. */
+  /** Input to Paseo's Markdown component; includes presentation context, never used as the quote. */
   source: string;
-  /** The text a comment quotes, or null when this block cannot be quoted (yet). */
   quote: string | null;
-  /** A list item that follows an item of the same list. */
+  preview: string | null;
   listContinues: boolean;
+  depth: number;
   location: PassageLocation;
 }
 
-const FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
-const THEMATIC = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-const LIST_ITEM = /^( {0,3})([-+*]|\d{1,9}[.)])([ \t]+|$)/;
-const BLOCKQUOTE = /^ {0,3}>/;
-const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
-const TABLE_DELIMITER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
-
-function isBlank(line: string): boolean {
-  return line.trim() === "";
+function children(node: BlockNode): BlockNode[] {
+  const result: BlockNode[] = [];
+  for (let child = node.firstChild; child; child = child.nextSibling) result.push(child);
+  return result;
 }
 
-function indentOf(line: string): number {
-  return line.length - line.trimStart().length;
+// A list marker can end part way through a tab stop. Strip just the container's columns,
+// never trim the code or replace a tab inside the content with spaces.
+const nextColumn = (col: number, char: string) => col + (char === "\t" ? 4 - (col % 4) : 1);
+function columns(text: string): number {
+  let col = 0;
+  for (const char of text) col = nextColumn(col, char);
+  return col;
 }
-
-function opensFence(line: string): { marker: string } | null {
-  const match = FENCE.exec(line);
-  if (!match) return null;
-  if (match[2][0] === "`" && match[3].includes("`")) return null;
-  return { marker: match[2] };
+interface Margin {
+  markerLine: number;
+  column: number;
 }
-
-function closesFence(line: string, marker: string): boolean {
-  const trimmed = line.trim();
-  return (
-    indentOf(line) <= 3 &&
-    trimmed.length >= marker.length &&
-    trimmed === marker[0].repeat(trimmed.length)
-  );
-}
-
-function startsBlock(line: string): boolean {
-  return (
-    opensFence(line) !== null ||
-    HEADING.test(line) ||
-    THEMATIC.test(line) ||
-    BLOCKQUOTE.test(line) ||
-    LIST_ITEM.test(line)
-  );
-}
-
-function trimBlankEnd(lines: string[]): string[] {
-  let end = lines.length;
-  while (end > 0 && isBlank(lines[end - 1])) end -= 1;
-  return lines.slice(0, end);
-}
-
-interface RawBlock {
-  kind: PassageKind;
-  lines: string[];
-  quote: string;
-  /** Heading text when this block is a heading, ATX or setext. */
-  heading?: string;
-}
-
-/** Items of one list share a marker kind: the bullet character, or the ordered delimiter. */
-function listMarker(line: string): string {
-  const marker = LIST_ITEM.exec(line)![2];
-  return /\d/.test(marker) ? `n${marker.slice(-1)}` : marker;
-}
-
-function atxHeading(line: string): string {
-  return line.replace(/^ {0,3}#{1,6}[ \t]*/, "").replace(/[ \t]+#*[ \t]*$/, "");
-}
-
-function readFence(lines: string[], start: number, marker: string): number {
-  for (let index = start + 1; index < lines.length; index += 1) {
-    if (closesFence(lines[index], marker)) return index + 1;
+const pageMargin: Margin = { markerLine: -1, column: 0 };
+function stripMargin(line: string, margin: number, markerLine: boolean): string {
+  let i = 0,
+    col = 0;
+  while (i < line.length && col < margin && (markerLine || line[i] === " " || line[i] === "\t")) {
+    col = nextColumn(col, line[i++]);
   }
-  return lines.length;
+  return " ".repeat(Math.max(0, col - margin)) + line.slice(i);
 }
 
-function readListItem(lines: string[], start: number): { end: number; block: RawBlock } {
-  const match = LIST_ITEM.exec(lines[start])!;
-  const spaces = match[3].length;
-  const contentOffset =
-    match[1].length + match[2].length + (spaces === 0 || spaces > 4 ? 1 : spaces);
-  let end = start + 1;
-  let fence: string | null = opensFence(lines[start].slice(contentOffset))?.marker ?? null;
-  while (end < lines.length) {
-    const line = lines[end];
-    if (fence) {
-      if (closesFence(line.slice(Math.min(indentOf(line), contentOffset)), fence)) fence = null;
-      end += 1;
-      continue;
-    }
-    if (isBlank(line)) {
-      let next = end + 1;
-      while (next < lines.length && isBlank(lines[next])) next += 1;
-      if (next < lines.length && indentOf(lines[next]) >= contentOffset) {
-        end = next;
-        continue;
-      }
-      break;
-    }
-    if (indentOf(line) >= contentOffset) {
-      fence = opensFence(line.slice(contentOffset))?.marker ?? null;
-      end += 1;
-      continue;
-    }
-    if (startsBlock(line)) break;
-    end += 1;
-  }
-  const itemLines = trimBlankEnd(lines.slice(start, end));
-  const quoteLines = itemLines.map((line, index) =>
-    index === 0
-      ? line.slice(Math.min(contentOffset, line.length))
-      : line.slice(Math.min(contentOffset, indentOf(line))),
-  );
-  return {
-    end,
-    block: { kind: "listItem", lines: itemLines, quote: quoteLines.join("\n").trim() },
+function markdownSource(text: string) {
+  const lineStart = (at: number) => (at === 0 ? 0 : text.lastIndexOf("\n", at - 1) + 1);
+  const literal = (node: BlockNode) => text.slice(node.from, node.to);
+  const within = (from: number, to: number, margin: Margin) => {
+    const start = lineStart(from);
+    return text
+      .slice(start, to)
+      .split("\n")
+      .map((line, index) =>
+        stripMargin(line, margin.column, start === margin.markerLine && index === 0)
+      )
+      .join("\n");
   };
+  const afterMarker = (mark: BlockNode): Margin => {
+    const start = lineStart(mark.from);
+    const col = columns(text.slice(start, mark.to));
+    let end = col,
+      i = mark.to;
+    while (text[i] === " " || text[i] === "\t") end = nextColumn(end, text[i++]);
+    const padding = end - col;
+    return { markerLine: start, column: col + (padding > 0 && padding <= 4 ? padding : 1) };
+  };
+  return { literal, within, afterMarker };
 }
 
-function readBlock(lines: string[], start: number): { end: number; block: RawBlock } {
-  const line = lines[start];
-  const fence = opensFence(line);
-  if (fence) {
-    const end = readFence(lines, start, fence.marker);
-    const block = lines.slice(start, end);
-    return { end, block: { kind: "code", lines: block, quote: block.join("\n") } };
-  }
-  if (HEADING.test(line) || THEMATIC.test(line)) {
-    const heading = HEADING.test(line) ? atxHeading(line) : undefined;
-    return { end: start + 1, block: { kind: "other", lines: [line], quote: line, heading } };
-  }
-  if (LIST_ITEM.test(line)) return readListItem(lines, start);
-  if (indentOf(line) >= 4) {
-    let end = start + 1;
-    while (end < lines.length && (isBlank(lines[end]) || indentOf(lines[end]) >= 4)) end += 1;
-    const block = trimBlankEnd(lines.slice(start, end));
-    return {
-      end: start + block.length,
-      block: { kind: "code", lines: block, quote: block.join("\n") },
-    };
-  }
-  if (BLOCKQUOTE.test(line)) {
-    let end = start + 1;
-    while (end < lines.length && !isBlank(lines[end])) end += 1;
-    const block = lines.slice(start, end);
-    return { end, block: { kind: "other", lines: block, quote: block.join("\n") } };
-  }
-
-  let end = start + 1;
-  let kind: PassageKind = "paragraph";
-  if (
-    end < lines.length &&
-    lines[end].includes("-") &&
-    TABLE_DELIMITER.test(lines[end]) &&
-    line.includes("|")
-  ) {
-    kind = "other";
-    while (end < lines.length && !isBlank(lines[end])) end += 1;
-  } else {
-    while (end < lines.length && !isBlank(lines[end])) {
-      if (SETEXT.test(lines[end])) {
-        kind = "other";
-        end += 1;
-        break;
-      }
-      if (startsBlock(lines[end])) break;
-      end += 1;
+/** Reference definitions have document scope, even when the visible block has its own Quote button. */
+function referenceContext(root: BlockNode, literal: (node: BlockNode) => string): string {
+  const definitions: string[] = [];
+  function visit(node: BlockNode) {
+    if (node.name === "LinkReference") {
+      const parts = children(node);
+      const label = parts.find((n) => n.name === "LinkLabel");
+      const url = parts.find((n) => n.name === "URL");
+      const title = parts.find((n) => n.name === "LinkTitle");
+      if (label && url)
+        definitions.push(`${literal(label)}: ${literal(url)}${title ? " " + literal(title) : ""}`);
+    } else if (
+      ["Document", "Blockquote", "ListItem", "BulletList", "OrderedList"].includes(node.name)
+    ) {
+      children(node).forEach(visit);
     }
   }
-  const block = lines.slice(start, end);
-  const setext = kind === "other" && SETEXT.test(block[block.length - 1]);
-  return {
-    end,
-    block: {
-      kind,
-      lines: block,
-      quote: block.join("\n").trim(),
-      heading: setext ? block.slice(0, -1).join(" ").trim() : undefined,
-    },
-  };
+  visit(root);
+  return definitions.join("\n");
 }
 
-/** Cuts a reply into the blocks it renders as. A streaming reply's last block is still growing. */
+/** One document parse gives the quote boundaries and ordinals. Display fragments regain their
+ * ordered start, nesting and document references; the saved snapshot is always separate. */
 export function segmentPassages(text: string, phase: "streaming" | "complete"): PassageBlock[] {
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  const raw: { block: RawBlock; afterBlank: boolean }[] = [];
-  let index = 0;
-  let afterBlank = false;
-  while (index < lines.length) {
-    if (isBlank(lines[index])) {
-      afterBlank = true;
-      index += 1;
-      continue;
-    }
-    const { end, block } = readBlock(lines, index);
-    raw.push({ block, afterBlank });
-    afterBlank = false;
-    index = Math.max(end, index + 1);
-  }
-  // Group list items into lists (same marker kind, nothing else between) and note the heading
-  // above every block.
-  const markerOf = (position: number) =>
-    raw[position]?.block.kind === "listItem" ? listMarker(raw[position].block.lines[0]) : null;
-  const continues = (position: number) =>
-    markerOf(position) !== null && markerOf(position) === markerOf(position - 1);
-  const listOf: ({ index: number; item: number; items: number } | null)[] = [];
-  const headingOf: (string | null)[] = [];
-  const ordinalOf: number[] = [];
-  const seen: Record<string, number> = {};
+  const markdown = text.replace(/\r\n?/g, "\n");
+  const doc = parseBlocks(markdown);
+  const { literal, within, afterMarker } = markdownSource(markdown);
+  const definitions = markdown.includes("[") ? referenceContext(doc, literal) : "";
+  const display = (s: string) => (definitions && s.includes("[") ? `${definitions}\n\n${s}` : s);
+  const growingEnd = phase === "streaming" ? doc.lastChild?.to : undefined;
+  const rows: PassageBlock[] = [];
+  const counts = { paragraph: 0, code: 0, other: 0, listItem: 0 };
   let heading: string | null = null;
   let lists = 0;
-  for (let position = 0; position < raw.length; position += 1) {
-    const { block } = raw[position];
-    if (block.heading !== undefined) heading = block.heading;
-    headingOf.push(heading);
-    if (block.kind === "listItem") {
-      if (!continues(position)) lists += 1;
-      let start = position;
-      while (continues(start)) start -= 1;
-      let end = position;
-      while (continues(end + 1)) end += 1;
-      listOf.push({ index: lists, item: position - start + 1, items: end - start + 1 });
-    } else {
-      listOf.push(null);
-    }
-    seen[block.kind] = (seen[block.kind] ?? 0) + 1;
-    ordinalOf.push(seen[block.kind]);
+  function add(
+    node: BlockNode,
+    kind: PassageKind,
+    source: string,
+    raw: string | null,
+    depth: number,
+    list: PassageLocation["list"] = null
+  ) {
+    const quote = node.to !== growingEnd && raw?.trim() ? raw : null;
+    rows.push({
+      kind,
+      source: display(source),
+      quote,
+      preview: quote === null ? null : display(quote),
+      listContinues: (list?.item ?? 0) > 1,
+      depth,
+      location: { heading, ordinal: ++counts[kind], list },
+    });
   }
-  return raw.map(({ block }, position) => {
-    const growing = phase === "streaming" && position === raw.length - 1;
-    const quotable = block.kind !== "other" && !growing && block.quote !== "";
-    return {
-      kind: block.kind,
-      source: block.lines.join("\n"),
-      quote: quotable ? block.quote : null,
-      listContinues: continues(position),
-      location: {
-        heading: headingOf[position],
-        ordinal: ordinalOf[position],
-        list: listOf[position],
-      },
-    };
-  });
+  function listRows(node: BlockNode, depth: number) {
+    const index = ++lists;
+    const items = children(node).filter((n) => n.name === "ListItem");
+    const ordered = node.name === "OrderedList";
+    const start = ordered ? parseInt(literal(items[0].firstChild!), 10) : 0;
+    items.forEach((item, i) => {
+      const [mark, ...body] = children(item);
+      const margin = afterMarker(mark);
+      const quote = within(mark.from, item.to, margin).replace(/^\n/, "");
+      // Show the lead text with the item's button. The item's snapshot includes descendants,
+      // but each descendant is drawn only once, with its own button and source location.
+      const lead = body[0];
+      const hasLead = lead && (lead.name === "Paragraph" || lead.name === "Task");
+      const marker = ordered ? `${start + i}${literal(mark).slice(-1)}` : literal(mark);
+      const content = hasLead ? within(lead.from, lead.to, margin) : "";
+      const source = content
+        ? marker + " " + content.replace(/\n/g, "\n" + " ".repeat(marker.length + 1))
+        : marker;
+      add(item, "listItem", source, quote, depth, { index, item: i + 1, items: items.length });
+      for (const child of hasLead ? body.slice(1) : body) visit(child, margin, depth + 1);
+    });
+  }
+  function visit(node: BlockNode, margin: Margin, depth: number) {
+    if (node.name === "LinkReference") return;
+    if (node.name === "OrderedList" || node.name === "BulletList") return listRows(node, depth);
+    const source = within(node.from, node.to, margin);
+    const kind =
+      node.name === "CodeBlock" || node.name === "FencedCode"
+        ? "code"
+        : node.name === "Paragraph"
+        ? "paragraph"
+        : "other";
+    if (node.name.startsWith("ATXHeading"))
+      heading = source
+        .trim()
+        .replace(/^#{1,6}\s*/, "")
+        .replace(/\s+#+$/, "");
+    if (node.name.startsWith("SetextHeading"))
+      heading = source.split("\n").slice(0, -1).join(" ").trim();
+    add(node, kind, source, kind === "other" ? null : source, depth);
+  }
+  for (const node of children(doc)) visit(node, pageMargin, 0);
+  return rows;
 }
 
 export type PassageComment = {
@@ -295,15 +190,14 @@ export function describeLocation(kind: PassageKind, location: PassageLocation): 
   return location.heading === null ? where : `${where}, under "${location.heading}"`;
 }
 
-/**
- * Plain, human-readable prompt text: a source cue, the quoted snapshot as a block quote and the
- * comment. It carries no markup of its own, so the host keeps rendering the whole message row
- * (images and inline references included) and the agent reads it as written.
- */
+/** Ordinary editable text; the host keeps its own user row including the images and inline references. */
 export function formatPassageComment({ kind, location, quote, comment }: PassageComment): string {
   const quoted = quote
     .split("\n")
     .map((line) => (line === "" ? ">" : `> ${line}`))
     .join("\n");
-  return `\nComment on ${describeLocation(kind, location)} of the assistant's reply. Quoted text:\n${quoted}\n\nMy comment: ${comment.trim()}\n`;
+  return `\nComment on ${describeLocation(
+    kind,
+    location
+  )} of the assistant's reply. Quoted text:\n${quoted}\n\nMy comment: ${comment.trim()}\n`;
 }

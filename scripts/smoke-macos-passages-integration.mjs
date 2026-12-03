@@ -22,7 +22,8 @@ import { promisify } from "node:util";
 const [, , appPath, hostCheckout, pluginSource, recorderSource, focus] = process.argv;
 const reverseMixed = "G-reverse-identical-mixed";
 const mixedCode = "H-list-code-mixed";
-const focusPhases = new Map([["--reverse-mixed-only", reverseMixed], ["--mixed-code-only", mixedCode]]);
+const markdownEdges = "I-markdown-boundaries";
+const focusPhases = new Map([["--reverse-mixed-only", reverseMixed], ["--mixed-code-only", mixedCode], ["--markdown-only", markdownEdges]]);
 assert.ok(!focus || focusPhases.has(focus));
 const artifacts = process.env.AI_TEST_ARTIFACTS;
 assert.ok(appPath && hostCheckout && pluginSource && recorderSource && artifacts);
@@ -720,6 +721,61 @@ try {
     await shot("D-mixed-first-send-reloaded");
     await writeFile(path.join(artifacts, "D-view.json"), JSON.stringify(view, null, 2));
     assert.deepEqual(view, { cards: 0, inline: MIXED_ORDER, images: [{ name: "red.png", hasThumbnail: true, colour: "red" }, { name: "blue.png", hasThumbnail: true, colour: "blue" }] });
+  });
+
+  // Test the Markdown *as rendered* and the independent provider input; do not follow the link.
+  await phase(markdownEdges, async () => {
+    const tabCode = "\tf()\n\n\t  g()";
+    const source = ["1. First", "1. Second", "1. Read [manual][m]", "", "- A", "  ~~~", "  x", "- B", "", "After", "",
+      "> quote", "# Section", "Body", "", "- Parent", "  - left", "  - right", "", tabCode, "", "[m]: https://example.com/manual"].join("\n");
+    await writeFile(REPLY_FILE, source);
+    try {
+      const { agentId } = await makeAgent("Markdown source boundaries");
+      const reply = page.getByTestId("passage-reply").first();
+      const numbers = await reply.locator('ol > li').evaluateAll(items => items.map(li => {
+        const ol = li.parentElement;
+        return ol.start + Array.from(ol.children).indexOf(li);
+      }));
+      assert.deepEqual(numbers, [1, 2, 3]);
+      const link = reply.getByRole('link', { name: 'manual', exact: true });
+      await expect(link).toHaveAttribute('href', 'https://example.com/manual');
+      await expect(reply.getByText('right', {exact:true})).toHaveCount(1);
+      await expect(quoteButton('Body')).toHaveCount(1);
+      // Keyboard and hover reveal the button on the actual passage, not a detached picker.
+      await quoteButton('First').focus();
+      await page.keyboard.press('Tab');
+      await expect(quoteButton('Second')).toBeFocused();
+      await reply.getByText('right', { exact: true }).hover();
+      await expect.poll(() => quoteButton('right').evaluate(el => getComputedStyle(el).opacity)).toBe('1');
+      await shot('I-targets');
+      const clipboard = async () => (await run('pbpaste', [], { env: { ...process.env, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } })).stdout;
+      await reply.getByText('x', { exact: true }).hover();
+      await reply.getByRole('button', { name: /^(Copy code|复制代码)$/ }).first().click();
+      await expect.poll(clipboard).toBe('x');
+      await page.getByTestId('turn-footer').last().getByRole('button', {name: /^(Copy turn|复制回合)$/}).click();
+      await expect.poll(clipboard).toBe(source);
+      const chosen = [
+        ['A', 'item 1 of 2 in list 2', 'A\n~~~\nx', 'Only this item?'],
+        ['x', 'code block 1', '~~~\nx', 'Where does this fence end?'],
+        ['right', 'item 2 of 2 in list 4, under "Section"', 'right', 'Only this child?'],
+        ['f()', 'code block 2, under "Section"', tabCode, 'Are both tabs preserved?'],
+      ];
+      let expected = '';
+      for (const [label, location, quote, question] of chosen) {
+        await comment(quoteButton(label), label, question);
+        expected += group(location, quote, question);
+      }
+      await expect.poll(draftText).toBe(expected);
+      assert.equal(admitted().length, 1);
+      await composer().focus();
+      await page.keyboard.press('Enter');
+      await expect.poll(() => admitted().map(text), {timeout:30_000}).toEqual(['Explain draft handling.', expected]);
+      await agentFixture('wait', { agentId });
+      assert.deepEqual(await agentFixture('received', {agentId}), ['Explain draft handling.', expected]);
+      return { numbers, copiedCode: 'x', copiedTurnExactly: true, annotatedAdmissions: 1, selections: chosen.length };
+    } finally {
+      await writeFile(REPLY_FILE, REPLY);
+    }
   });
 
   // Controls for the duplicate-history question: no comment, same refusal then manual retry.

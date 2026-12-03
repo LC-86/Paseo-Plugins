@@ -53,7 +53,7 @@ const isWeb = Platform.OS === "web";
 function preview(text: string): string {
   const line =
     text
-      .replace(/^```.*$/m, "")
+      .replace(/^ {0,3}(?:`{3,}|~{3,})[^\n]*(?:\n|$)/, "")
       .trim()
       .split("\n")[0] ?? "";
   return line.length > 40 ? `${line.slice(0, 40)}…` : line;
@@ -121,7 +121,7 @@ const PassageRow = memo(function PassageRow({
   const visible = !isWeb || hovered || focused || open;
   return (
     <View
-      style={{ marginTop: gap, flexDirection: "row", alignItems: "flex-start", gap: 8 }}
+      style={{ marginTop: gap, marginStart: block.depth * 16, flexDirection: "row", alignItems: "flex-start", gap: 8 }}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
     >
@@ -257,7 +257,7 @@ function PassageReply({
             <CommentEditor
               key={`${index}:${quote}`}
               theme={theme}
-              quote={quote}
+              quote={block.preview ?? quote}
               canSave={composer !== undefined}
               onCancel={() => setOpen(null)}
               onSave={(comment) => {

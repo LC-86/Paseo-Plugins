@@ -552,6 +552,43 @@ try {
     await writeFile(path.join(artifacts, "D-view.json"), JSON.stringify(view, null, 2));
     assert.deepEqual(view, { cards: 0, inline: MIXED_ORDER, images: 2 });
   });
+
+  // Controls for the duplicate-history question: no comment, same refusal then manual retry.
+  // They show whether history duplication depends on the comment text or is the host's own
+  // handling of a provider refusal. Both assert the same single-entry expectation as B.
+  const refusalControl = async (name, title, build) => {
+    const { agentId } = await makeAgent(title);
+    await build();
+    await writeFile(REJECT_FILE, "1");
+    await composer().focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("alert").filter({ hasText: "Rejected by the isolated receiver" })).toBeVisible({ timeout: 30_000 });
+    await delay(3000);
+    assert.equal(prompts().filter((entry) => entry.rejected).length, 1);
+    const afterRefusal = await agentFixture("received", { agentId });
+    await rm(REJECT_FILE, { force: true });
+    await composer().focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => admitted().length, { timeout: 30_000 }).toBe(2);
+    await delay(3000);
+    await agentFixture("wait", { agentId });
+    const retryTimeline = await agentFixture("received", { agentId });
+    const sentText = text(admitted().at(-1));
+    const actual = { admittedByProvider: admitted().length, afterRefusal, retryTimeline };
+    await writeFile(path.join(artifacts, `${name}.json`), JSON.stringify(actual, null, 2));
+    assert.deepEqual(actual, {
+      admittedByProvider: 2,
+      afterRefusal: ["Explain draft handling."],
+      retryTimeline: ["Explain draft handling.", sentText],
+    });
+  };
+  await phase("E-control-mixed-no-comment", () => refusalControl("E-control", "Control mixed refusal", buildMixedDraft));
+  await phase("F-control-plain-text", () =>
+    refusalControl("F-control", "Control plain refusal", async () => {
+      await composer().click();
+      await page.keyboard.insertText("plain retry control");
+    }),
+  );
 } catch (error) {
   await page?.screenshot({ path: path.join(artifacts, "setup-failure.png") }).catch(() => {});
   results.push({ phase: "setup", status: "FAIL", error: String(error?.stack ?? error).slice(0, 3000) });

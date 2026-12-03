@@ -24,3 +24,5 @@
 ## 未验证
 
 Web/Docker 套件未重跑，`tests/web/*.spec.ts` 已按新格式改写但未执行；本机无 TypeScript，插件未做 tsc 检查（单测 12 项通过）。
+
+> 更正：本记录中「AC1、AC2、AC6 通过」不成立，见 [issue-23-mac-position.md](issue-23-mac-position.md)。

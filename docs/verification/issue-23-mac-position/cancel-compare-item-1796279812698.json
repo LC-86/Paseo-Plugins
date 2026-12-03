@@ -1,0 +1,24 @@
+{
+  "draftBefore": {
+    "text": "调查员  看图red.png · 69 B× 然后 review first summarize second blue.png · 69 B×前文。后文。",
+    "order": [
+      "mac-investigator",
+      "image:red.png",
+      "skill:review",
+      "skill:summarize",
+      "image:blue.png"
+    ],
+    "previews": 2
+  },
+  "draftAfterCancel": {
+    "text": "调查员  看图red.png · 69 B× 然后 review first summarize second blue.png · 69 B×前文。后文。",
+    "order": [
+      "mac-investigator",
+      "image:red.png",
+      "skill:review",
+      "skill:summarize",
+      "image:blue.png"
+    ],
+    "previews": 2
+  }
+}

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   formatPassageComment,
+  type PassageBlock,
   segmentPassages,
 } from "../plugins/composer-enhancement/shared/passage-comments.ts";
 
@@ -99,30 +100,94 @@ test("headings and rules render but are not quotable", () => {
   );
 });
 
-test("a saved comment is readable text with a source cue, the quote snapshot and the comment", () => {
+const LOC = { heading: null, ordinal: 1, list: { index: 1, item: 2, items: 3 } };
+
+test("a saved comment is readable text with a concrete position, the quote snapshot and the comment", () => {
   const block = formatPassageComment({
     kind: "listItem",
+    location: { heading: "Retry rules", ordinal: 2, list: { index: 1, item: 2, items: 3 } },
     quote: "发送失败时保留草稿",
     comment: " 关闭应用后还在吗？ ",
   });
   assert.equal(
     block,
-    "\nComment on a list item of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n",
+    "\nComment on item 2 of 3 in list 1, under \"Retry rules\" of the assistant's reply. Quoted text:\n> 发送失败时保留草稿\n\nMy comment: 关闭应用后还在吗？\n",
   );
 });
 
 test("code keeps newlines, indentation and blank lines inside the block quote", () => {
   const quote = "```ts\nfunction retry() {\n\n  return send();\n}\n```";
-  const block = formatPassageComment({ kind: "code", quote, comment: "为什么重试？" });
-  assert.match(block, /of the assistant's reply\. Quoted text:\n> ```ts\n> function retry\(\) \{\n>\n>   return send\(\);\n> \}\n> ```\n\nMy comment: 为什么重试？\n$/);
-  assert.match(block, /code block/);
+  const block = formatPassageComment({
+    kind: "code",
+    location: { heading: null, ordinal: 1, list: null },
+    quote,
+    comment: "为什么重试？",
+  });
+  assert.match(block, /^\nComment on code block 1 of the assistant's reply\. Quoted text:\n> ```ts\n> function retry\(\) \{\n>\n>   return send\(\);\n> \}\n> ```\n\nMy comment: 为什么重试？\n$/);
 });
 
 test("no markup tags are sent, so the host keeps rendering the message row", () => {
   assert.doesNotMatch(
-    formatPassageComment({ kind: "paragraph", quote: "A", comment: "一" }),
+    formatPassageComment({ kind: "paragraph", location: LOC, quote: "A", comment: "一" }),
     /<\/?(passage-comment|quote|comment)>/,
   );
+});
+
+function saved(block: PassageBlock): string {
+  return formatPassageComment({ kind: block.kind, location: block.location, quote: block.quote!, comment: "c" });
+}
+
+const TWO_LISTS = [
+  "## Retry rules",
+  "",
+  "- Save first",
+  "- Keep the draft",
+  "- Send once",
+  "",
+  "## Cleanup rules",
+  "",
+  "- Save first",
+  "- Keep the draft",
+  "- Send once",
+].join("\n");
+
+test("the same item text under two headings is told apart by heading, list and item position", () => {
+  const same = quotable(TWO_LISTS).filter((block) => block.quote === "Keep the draft");
+  assert.equal(same.length, 2);
+  const [first, second] = same.map(saved);
+  assert.notEqual(first, second);
+  assert.match(first, /item 2 of 3 in list 1, under "Retry rules"/);
+  assert.match(second, /item 2 of 3 in list 2, under "Cleanup rules"/);
+});
+
+test("without headings, identical items in two lists still differ by list number", () => {
+  const text = "- same\n- other\n\nBetween the lists.\n\n- same\n- other";
+  const [first, second] = quotable(text).filter((block) => block.quote === "same").map(saved);
+  assert.notEqual(first, second);
+  assert.match(first, /item 1 of 2 in list 1 of the/);
+  assert.match(second, /item 1 of 2 in list 2 of the/);
+});
+
+test("the same item text twice in one list differs by item position, not by content or order added", () => {
+  const [a, b] = quotable("- x\n- x\n- y").filter((block) => block.quote === "x").map(saved);
+  assert.match(a, /item 1 of 3 in list 1/);
+  assert.match(b, /item 2 of 3 in list 1/);
+});
+
+test("two identical paragraphs and code blocks are told apart by ordinal and heading", () => {
+  const text = "# A\n\nsame\n\n# B\n\nsame\n\n```\nx\n```\n\n```\nx\n```";
+  const blocks = quotable(text);
+  const paragraphs = blocks.filter((block) => block.kind === "paragraph").map(saved);
+  assert.match(paragraphs[0], /paragraph 1, under "A"/);
+  assert.match(paragraphs[1], /paragraph 2, under "B"/);
+  const code = blocks.filter((block) => block.kind === "code").map(saved);
+  assert.match(code[0], /code block 1, under "B"/);
+  assert.match(code[1], /code block 2, under "B"/);
+});
+
+test("the quoted text itself is never altered by the position clue", () => {
+  const block = quotable(TWO_LISTS)[1];
+  assert.ok(saved(block).includes("\n> Keep the draft\n"));
 });
 
 // #22: several comments in one message.
@@ -186,9 +251,9 @@ test("two passages with the same words are two quotable blocks in reply order", 
 test("two comments saved in one draft stay in order, each paired with its own quote", () => {
   const message =
     "请看两处：" +
-    formatPassageComment({ kind: "listItem", quote: "发送失败时保留草稿", comment: "关闭应用后还在吗？" }) +
+    formatPassageComment({ kind: "listItem", location: LOC, quote: "发送失败时保留草稿", comment: "关闭应用后还在吗？" }) +
     "另外，" +
-    formatPassageComment({ kind: "code", quote: MIXED_CODE, comment: "空行之后为什么从 0 开始？" }) +
+    formatPassageComment({ kind: "code", location: { heading: null, ordinal: 1, list: null }, quote: MIXED_CODE, comment: "空行之后为什么从 0 开始？" }) +
     "谢谢。";
   const first = message.indexOf("> 发送失败时保留草稿");
   const firstComment = message.indexOf("My comment: 关闭应用后还在吗？");

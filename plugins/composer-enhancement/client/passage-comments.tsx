@@ -262,7 +262,12 @@ function PassageReply({
               onCancel={() => setOpen(null)}
               onSave={(comment) => {
                 if (!composer) return;
-                composer.insertText(formatPassageComment({ kind: openBlock?.kind ?? "other", quote, comment }));
+                composer.insertText(formatPassageComment({
+                  kind: block.kind,
+                  location: block.location,
+                  quote,
+                  comment,
+                }));
                 setOpen(null);
                 void composer.focus().catch(() => undefined);
               }}

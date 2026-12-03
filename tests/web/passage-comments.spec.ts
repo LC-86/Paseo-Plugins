@@ -29,11 +29,11 @@ const COMMENT = "关闭应用后还在吗？";
 const BEFORE = "前文。";
 const AFTER = "后文。";
 // Mirrors formatPassageComment in plugins/composer-enhancement/shared/passage-comments.ts.
-function group(kind: string, quote: string, comment: string): string {
+function group(where: string, quote: string, comment: string): string {
   const quoted = quote.split("\n").map((line) => (line === "" ? ">" : `> ${line}`)).join("\n");
-  return `\nComment on a ${kind} of the assistant's reply. Quoted text:\n${quoted}\n\nMy comment: ${comment}\n`;
+  return `\nComment on ${where} of the assistant's reply. Quoted text:\n${quoted}\n\nMy comment: ${comment}\n`;
 }
-const SAVED = `${BEFORE}${group("list item", SECOND_ITEM, COMMENT)}${AFTER}`;
+const SAVED = `${BEFORE}${group("item 2 of 3 in list 1", SECOND_ITEM, COMMENT)}${AFTER}`;
 
 function trackSends(page: Page): string[] {
   const sent: string[] = [];
@@ -206,7 +206,7 @@ test("quotes the second list item of a streaming reply into one sent message", a
           return timeline.entries
             .map(({ item }) => item)
             .filter(
-              (item) => item.type === "user_message" && item.text.includes("Comment on a "),
+              (item) => item.type === "user_message" && item.text.includes("Comment on "),
             )
             .map((item) => (item as { text: string }).text);
         },
@@ -223,7 +223,7 @@ test("quotes the second list item of a streaming reply into one sent message", a
       await expect(rowOf()).toContainText(BEFORE);
       await expect(rowOf()).toContainText(AFTER);
       await expect(rowOf()).toContainText(SECOND_ITEM);
-      await expect(rowOf()).toContainText("Comment on a list item of the assistant's reply");
+      await expect(rowOf()).toContainText("Comment on item 2 of 3 in list 1 of the assistant's reply");
       await expect(rowOf()).not.toContainText("<passage-comment>");
       await expect(page.getByTestId("passage-message")).toHaveCount(0);
     };
@@ -390,11 +390,11 @@ test("comments on a list item, a code block and two identical passages travel in
 
     const saved =
       BEFORE +
-      group("list item", SECOND_ITEM, ON_ITEM) +
-      group("code block", MULTI_CODE_FENCE, ON_CODE) +
-      group("paragraph", SAME, ON_PARAGRAPH) +
-      group("list item", SAME, ON_SAME_ITEM) +
-      group("paragraph", CLOSING, DROPPED) +
+      group("item 2 of 4 in list 1", SECOND_ITEM, ON_ITEM) +
+      group("code block 1", MULTI_CODE_FENCE, ON_CODE) +
+      group("paragraph 1", SAME, ON_PARAGRAPH) +
+      group("item 4 of 4 in list 1", SAME, ON_SAME_ITEM) +
+      group("paragraph 2", CLOSING, DROPPED) +
       AFTER;
     await expect.poll(() => draftText(input)).toBe(saved);
     expect(sends).toEqual([]);
@@ -409,10 +409,10 @@ test("comments on a list item, a code block and two identical passages travel in
     await page.keyboard.press("Backspace");
     const message =
       BEFORE +
-      group("list item", SECOND_ITEM, ON_ITEM) +
-      group("code block", MULTI_CODE_FENCE, ON_CODE) +
-      group("paragraph", SAME, ON_PARAGRAPH) +
-      group("list item", SAME, ON_SAME_ITEM) +
+      group("item 2 of 4 in list 1", SECOND_ITEM, ON_ITEM) +
+      group("code block 1", MULTI_CODE_FENCE, ON_CODE) +
+      group("paragraph 1", SAME, ON_PARAGRAPH) +
+      group("item 4 of 4 in list 1", SAME, ON_SAME_ITEM) +
       `\n${AFTER}${MORE}`;
     await expect.poll(() => draftText(input)).toBe(message);
     await shot("draft-after-edit-and-delete");

@@ -61,7 +61,7 @@ const COMMENT = "关闭应用后还在吗？";
 const BEFORE = "前文。";
 const AFTER = "后文。";
 // Mirrors formatPassageComment in plugins/composer-enhancement/shared/passage-comments.ts.
-const SAVED = `${BEFORE}\nComment on a list item of the assistant's reply. Quoted text:\n> ${SECOND_ITEM}\n\nMy comment: ${COMMENT}\n${AFTER}`;
+const SAVED = `${BEFORE}\nComment on item 2 of 3 in list 1 of the assistant's reply. Quoted text:\n> ${SECOND_ITEM}\n\nMy comment: ${COMMENT}\n${AFTER}`;
 
 const quoteName = (passage) => new RegExp(`^(Quote|引用)[:：] ?${passage}$`);
 

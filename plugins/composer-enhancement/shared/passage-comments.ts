@@ -6,6 +6,20 @@
 
 export type PassageKind = "paragraph" | "listItem" | "code" | "other";
 
+/**
+ * Where a passage sits in the reply, read from the reply itself so that two passages with the
+ * same words stay apart: the nearest heading above it, its ordinal among blocks of its kind, and
+ * for a list item the list it belongs to and its place in that list.
+ */
+export interface PassageLocation {
+  /** Text of the nearest heading above the passage, or null before any heading. */
+  heading: string | null;
+  /** 1-based position among the reply's blocks of the same kind (a list item counts per list). */
+  ordinal: number;
+  /** 1-based list number in the reply and the item's 1-based place within that list. */
+  list: { index: number; item: number; items: number } | null;
+}
+
 export interface PassageBlock {
   kind: PassageKind;
   /** Markdown that renders this block on its own. */
@@ -14,6 +28,7 @@ export interface PassageBlock {
   quote: string | null;
   /** A list item that follows an item of the same list. */
   listContinues: boolean;
+  location: PassageLocation;
 }
 
 const FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
@@ -190,6 +205,32 @@ export function segmentPassages(text: string, phase: "streaming" | "complete"): 
     afterBlank = false;
     index = Math.max(end, index + 1);
   }
+  // Group consecutive list items into lists, and note the heading above every block.
+  const listOf: ({ index: number; item: number; items: number } | null)[] = [];
+  const headingOf: (string | null)[] = [];
+  const ordinalOf: number[] = [];
+  const seen: Record<string, number> = {};
+  let heading: string | null = null;
+  let lists = 0;
+  for (let position = 0; position < raw.length; position += 1) {
+    const { block } = raw[position];
+    if (block.kind === "other" && HEADING.test(block.lines[0])) {
+      heading = block.lines[0].replace(/^ {0,3}#{1,6}[ \t]*/, "").replace(/[ \t]+#*[ \t]*$/, "");
+    }
+    headingOf.push(heading);
+    if (block.kind === "listItem" && raw[position - 1]?.block.kind !== "listItem") lists += 1;
+    if (block.kind === "listItem") {
+      let start = position;
+      while (raw[start - 1]?.block.kind === "listItem") start -= 1;
+      let end = position;
+      while (raw[end + 1]?.block.kind === "listItem") end += 1;
+      listOf.push({ index: lists, item: position - start + 1, items: end - start + 1 });
+    } else {
+      listOf.push(null);
+    }
+    seen[block.kind] = (seen[block.kind] ?? 0) + 1;
+    ordinalOf.push(seen[block.kind]);
+  }
   return raw.map(({ block }, position) => {
     const growing = phase === "streaming" && position === raw.length - 1;
     const quotable = block.kind !== "other" && !growing && block.quote !== "";
@@ -199,12 +240,18 @@ export function segmentPassages(text: string, phase: "streaming" | "complete"): 
       source: block.lines.join("\n"),
       quote: quotable ? block.quote : null,
       listContinues: block.kind === "listItem" && previous?.kind === "listItem",
+      location: {
+        heading: headingOf[position],
+        ordinal: ordinalOf[position],
+        list: listOf[position],
+      },
     };
   });
 }
 
 export type PassageComment = {
   kind: PassageKind;
+  location: PassageLocation;
   quote: string;
   comment: string;
 };
@@ -216,15 +263,23 @@ const SOURCE_LABEL: Record<PassageKind, string> = {
   other: "passage",
 };
 
+/** The concrete place a passage was taken from, e.g. `item 2 of 3 in list 2, under "Cleanup"`. */
+export function describeLocation(kind: PassageKind, location: PassageLocation): string {
+  const where = location.list
+    ? `item ${location.list.item} of ${location.list.items} in list ${location.list.index}`
+    : `${SOURCE_LABEL[kind]} ${location.ordinal}`;
+  return location.heading === null ? where : `${where}, under "${location.heading}"`;
+}
+
 /**
  * Plain, human-readable prompt text: a source cue, the quoted snapshot as a block quote and the
  * comment. It carries no markup of its own, so the host keeps rendering the whole message row
  * (images and inline references included) and the agent reads it as written.
  */
-export function formatPassageComment({ kind, quote, comment }: PassageComment): string {
+export function formatPassageComment({ kind, location, quote, comment }: PassageComment): string {
   const quoted = quote
     .split("\n")
     .map((line) => (line === "" ? ">" : `> ${line}`))
     .join("\n");
-  return `\nComment on a ${SOURCE_LABEL[kind]} of the assistant's reply. Quoted text:\n${quoted}\n\nMy comment: ${comment.trim()}\n`;
+  return `\nComment on ${describeLocation(kind, location)} of the assistant's reply. Quoted text:\n${quoted}\n\nMy comment: ${comment.trim()}\n`;
 }

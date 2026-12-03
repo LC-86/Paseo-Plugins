@@ -65,12 +65,18 @@ const CODE = [
 ].join("\n");
 const FENCE = ["```ts", CODE, "```"].join("\n");
 const CLOSING = "That is all for now.";
+// Two lists under different headings carry the same item text: only the position tells them apart.
+const LIST = ["- Save the draft before sending", `- ${ITEM}`, "- Clear the draft after a successful send"];
 const REPLY = [
   "Draft handling works like this:",
   "",
-  "- Save the draft before sending",
-  `- ${ITEM}`,
-  "- Clear the draft after a successful send",
+  "## Retry rules",
+  "",
+  ...LIST,
+  "",
+  "## Cleanup rules",
+  "",
+  ...LIST,
   "",
   FENCE,
   "",
@@ -81,8 +87,11 @@ const AFTER = "后文。";
 const ON_ITEM = "关闭应用后还在吗？";
 const ON_CODE = "空行之后为什么从 0 开始？";
 // Mirrors formatPassageComment in plugins/composer-enhancement/shared/passage-comments.ts.
-const group = (kind, quote, comment) =>
-  `\nComment on a ${kind} of the assistant's reply. Quoted text:\n${quote.split("\n").map((line) => (line === "" ? ">" : `> ${line}`)).join("\n")}\n\nMy comment: ${comment}\n`;
+const LOC1 = 'item 2 of 3 in list 1, under "Retry rules"';
+const LOC2 = 'item 2 of 3 in list 2, under "Cleanup rules"';
+const LOC_CODE = 'code block 1, under "Cleanup rules"';
+const group = (where, quote, comment) =>
+  `\nComment on ${where} of the assistant's reply. Quoted text:\n${quote.split("\n").map((line) => (line === "" ? ">" : `> ${line}`)).join("\n")}\n\nMy comment: ${comment}\n`;
 
 const cli = async (...args) =>
   JSON.parse(
@@ -272,19 +281,25 @@ async function makeAgent(title) {
   return { agentId, url };
 }
 
-const quoteButton = (name) =>
-  page.getByTestId("passage-reply").first().getByRole("button", { name: new RegExp(`^(Quote|引用)[:：] ?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) });
+const quoteButton = (name, nth = 0) =>
+  page.getByTestId("passage-reply").first().getByRole("button", { name: new RegExp(`^(Quote|引用)[:：] ?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }).nth(nth);
 
-async function comment(button, label, textValue, { cancelFirst = false } = {}) {
+async function comment(button, label, textValue, { cancelFirst = false, previewText } = {}) {
   const editor = page.getByTestId("passage-comment-editor");
   await button.hover();
+  const draftBefore = cancelFirst ? await snapshot() : null;
   await button.click();
   await expect(editor).toHaveCount(1);
   const box = editor.getByRole("textbox", { name: /^(Comment|批注)$/ });
   if (cancelFirst) {
+    // The preview is exactly the clicked passage, not the whole reply.
+    if (previewText !== undefined) await expect(editor.getByTestId("passage-comment-preview")).toHaveText(previewText);
     await box.fill("discard me");
     await editor.getByRole("button", { name: /^(Cancel|取消)$/ }).click();
     await expect(editor).toHaveCount(0);
+    // Independent comparison: draft text, inline-reference order and image previews as before.
+    assert.deepEqual(await snapshot(), draftBefore, "cancel leaves the draft and attachments untouched");
+    assert.ok(!(await draftText()).includes("discard me"));
     await button.hover();
     await button.click();
   }
@@ -389,14 +404,14 @@ try {
     const { agentId } = await makeAgent("Plain two comments");
     await shot("A-reply");
     const reply = page.getByTestId("passage-reply").first();
-    await expect(reply.getByRole("listitem")).toHaveCount(3);
+    await expect(reply.getByRole("listitem")).toHaveCount(6);
     await composer().click();
     await page.keyboard.insertText(`${BEFORE}${AFTER}`);
     for (const _ of AFTER) await page.keyboard.press("ArrowLeft");
     await expect.poll(draftText).toBe(`${BEFORE}${AFTER}`);
-    await comment(quoteButton(ITEM), "item", ON_ITEM, { cancelFirst: true });
+    await comment(quoteButton(ITEM, 0), "item", ON_ITEM, { cancelFirst: true, previewText: ITEM });
     await comment(quoteButton("function retry(send: () => boolean) {"), "code", ON_CODE);
-    const saved = BEFORE + group("list item", ITEM, ON_ITEM) + group("code block", FENCE, ON_CODE) + AFTER;
+    const saved = BEFORE + group(LOC1, ITEM, ON_ITEM) + group(LOC_CODE, FENCE, ON_CODE) + AFTER;
     await expect.poll(draftText).toBe(saved);
     await shot("A-draft-two-comments");
     assert.deepEqual(admitted().map(text), ["Explain draft handling."]);
@@ -410,8 +425,9 @@ try {
       await expect(sent).toHaveCount(1, { timeout: 60_000 });
       await expect(sent).toContainText(ON_CODE);
       await expect(sent).toContainText(ITEM);
-      await expect(sent).toContainText("Comment on a list item of the assistant's reply");
-      await expect(sent).toContainText("Comment on a code block of the assistant's reply");
+      await expect(sent).toContainText(`Comment on ${LOC1} of the assistant's reply`);
+      await expect(sent).toContainText(`Comment on ${LOC_CODE} of the assistant's reply`);
+      await expect(sent).not.toContainText("list 2, under");
       await expect(sent).not.toContainText("<passage-comment>");
       await expect(page.getByTestId("passage-message")).toHaveCount(0);
       await sent.scrollIntoViewIfNeeded();
@@ -431,10 +447,12 @@ try {
     const base = await snapshot();
     assert.deepEqual(base.order, MIXED_ORDER);
     assert.equal(base.previews, 2);
-    await comment(quoteButton(ITEM), "item", ON_ITEM, { cancelFirst: true });
+    // The SECOND list's item: same words as the first list's, a different place.
+    await comment(quoteButton(ITEM, 1), "item", ON_ITEM, { cancelFirst: true, previewText: ITEM });
     const saved = await snapshot();
-    await expect.poll(draftText).toContain(group("list item", ITEM, ON_ITEM));
-    assert.equal(saved.text.replace(`${BEFORE}${group("list item", ITEM, ON_ITEM)}${AFTER}`, `${BEFORE}${AFTER}`), base.text);
+    await expect.poll(draftText).toContain(group(LOC2, ITEM, ON_ITEM));
+    assert.ok(!saved.text.includes("list 1, under"), "position is the clicked list, not the first match");
+    assert.equal(saved.text.replace(`${BEFORE}${group(LOC2, ITEM, ON_ITEM)}${AFTER}`, `${BEFORE}${AFTER}`), base.text);
     assert.deepEqual({ ...saved, text: "" }, { ...base, text: "" });
     await shot("B-draft-with-comment");
     // Reopen on the same device.
@@ -442,6 +460,24 @@ try {
     await expect(composer()).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
     await expect.poll(snapshot, { timeout: 30_000 }).toEqual(saved);
     await shot("B-draft-after-reload");
+    // AC2: the reopened draft is really editable and deletable, then back to the pending state.
+    await composer().click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.insertText("!");
+    await expect.poll(draftText).toBe(`${saved.text}!`);
+    await page.keyboard.press("Backspace");
+    assert.deepEqual(await snapshot(), saved, "editing then undoing the edit leaves the draft as saved");
+    // Delete the whole comment group (its four lines and the newline that opens it).
+    await page.keyboard.press("Home");
+    for (let line = 0; line < 4; line += 1) await page.keyboard.press("Shift+ArrowUp");
+    await page.keyboard.press("Shift+ArrowLeft");
+    await page.keyboard.press("Backspace");
+    await expect.poll(snapshot).toEqual(base);
+    await shot("B-draft-comment-deleted");
+    // Restore the pending state by saving the same comment again at the same cursor.
+    await comment(quoteButton(ITEM, 1), "item", ON_ITEM);
+    assert.deepEqual(await snapshot(), saved, "re-saving restores the exact pending draft");
+    await shot("B-draft-restored-after-edit");
 
     await writeFile(REJECT_FILE, "1");
     await composer().focus();
@@ -469,8 +505,9 @@ try {
     const [, last] = admitted();
     assert.equal(admitted().length, 2);
     assert.equal(prompts().filter((entry) => entry.rejected).length, 1);
-    assert.ok(text(last).includes(group("list item", ITEM, ON_ITEM)));
-    assert.equal(text(last).split("Comment on a ").length, 2, "exactly one comment group");
+    assert.ok(text(last).includes(group(LOC2, ITEM, ON_ITEM)));
+    assert.ok(!text(last).includes("list 1, under"));
+    assert.equal(text(last).split("Comment on ").length, 2, "exactly one comment group");
     assert.deepEqual(images(last), [sha(RED), sha(BLUE)], "two distinguishable images, in order, same bytes");
     assert.deepEqual(last.parts.map((part) => part.type).filter((t) => t !== "image"), ["text"]);
     await agentFixture("wait", { agentId });
@@ -488,11 +525,14 @@ try {
       }
       const sent = rows.last();
       await expect(sent).toContainText(ITEM);
+      await expect(sent).toContainText(`Comment on ${LOC2} of the assistant's reply`);
+      await expect(sent).not.toContainText("list 1, under");
       await shot(`B-sent-${stage}`);
       return {
         rowsWithComment: await rows.count(),
         visible: true,
         quoted: (await sent.innerText()).includes(ITEM),
+        position: (await sent.innerText()).match(/Comment on (.*?) of the assistant's reply/)?.[1],
         cards: await page.getByTestId("passage-message").count(),
         inlineReferences: await referenceOrder(sent, true),
         inlineImages: await sent.getByTestId("sent-inline-image").count(),
@@ -503,7 +543,7 @@ try {
     await expect(composer()).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
     const reloadedView = await observe("reloaded");
     const actual = { afterRefusal, retryTimeline, sentView, reloadedView };
-    const expectedView = { rowsWithComment: 1, visible: true, quoted: true, cards: 0, inlineReferences: MIXED_ORDER, inlineImages: 2 };
+    const expectedView = { rowsWithComment: 1, visible: true, quoted: true, position: LOC2, cards: 0, inlineReferences: MIXED_ORDER, inlineImages: 2 };
     const expected = {
       afterRefusal: { timelineTexts: ["Explain draft handling."], cardsInTimeline: 0 },
       retryTimeline: ["Explain draft handling.", text(last)],
@@ -537,7 +577,7 @@ try {
   await phase("D-mixed-first-send", async () => {
     const { agentId } = await makeAgent("Mixed first send");
     await buildMixedDraft();
-    await comment(quoteButton(ITEM), "item", ON_ITEM);
+    await comment(quoteButton(ITEM, 1), "item", ON_ITEM);
     await composer().focus();
     await page.keyboard.press("Enter");
     await expect.poll(() => admitted().length).toBe(2);
@@ -547,6 +587,7 @@ try {
     const row = page.getByTestId("user-message").filter({ hasText: ON_ITEM });
     await expect(row).toHaveCount(1, { timeout: 30_000 });
     await expect(row).toContainText(ITEM);
+    await expect(row).toContainText(`Comment on ${LOC2} of the assistant's reply`);
     const view = { cards: await page.getByTestId("passage-message").count(), inline: await referenceOrder(row, true), images: await row.getByTestId("sent-inline-image").count() };
     await shot("D-mixed-first-send-reloaded");
     await writeFile(path.join(artifacts, "D-view.json"), JSON.stringify(view, null, 2));

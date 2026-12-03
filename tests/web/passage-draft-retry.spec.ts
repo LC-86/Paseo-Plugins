@@ -29,7 +29,7 @@ const ITEM = "发送失败时保留草稿";
 const COMMENT = "关闭应用后还在吗？";
 const BEFORE = "前文。";
 const AFTER = "后文。";
-const SEGMENT = `Comment on a list item of the assistant's reply. Quoted text:\n> ${ITEM}\n\nMy comment: ${COMMENT}`;
+const SEGMENT = `Comment on item 2 of 3 in list 1 of the assistant's reply. Quoted text:\n> ${ITEM}\n\nMy comment: ${COMMENT}`;
 const FAILURE = "Rejected by the isolated receiver";
 
 interface Scenario {
@@ -295,7 +295,7 @@ test("keeps a mixed draft with a passage comment through reopen, a failed send a
     await expect(saving).toHaveCount(0);
     await expect.poll(async () => (await snapshot(scenario)).text).toContain(SEGMENT);
     const saved = await snapshot(scenario);
-    expect(saved.text.split("Comment on a ")).toHaveLength(2);
+    expect(saved.text.split("Comment on ")).toHaveLength(2);
     expect(saved.text.replace(`${BEFORE}\n${SEGMENT}\n${AFTER}`, `${BEFORE}${AFTER}`)).toBe(
       base.text,
     );
@@ -334,7 +334,7 @@ test("keeps a mixed draft with a passage comment through reopen, a failed send a
       { data: BLUE, mimeType: "image/png" },
     ]);
     const wireText = String(first.text);
-    expect(wireText.split("Comment on a ")).toHaveLength(2);
+    expect(wireText.split("Comment on ")).toHaveLength(2);
     expect(wireText).toContain(`${BEFORE}\n${SEGMENT}\n${AFTER}`);
     const positions = ["调查员", "/review", "/summarize", BEFORE].map((part) =>
       wireText.indexOf(part),
@@ -393,7 +393,7 @@ test("keeps a mixed draft with a passage comment through reopen, a failed send a
       const row = page.getByTestId("user-message").filter({ hasText: COMMENT });
       await expect(row).toHaveCount(1, { timeout: 30_000 });
       await expect(row).toContainText(ITEM);
-      await expect(row).toContainText("Comment on a list item of the assistant's reply");
+      await expect(row).toContainText("Comment on item 2 of 3 in list 1 of the assistant's reply");
       await expect(row).not.toContainText("<passage-comment>");
       await expect(page.getByTestId("passage-message")).toHaveCount(0);
       expect(await referenceOrder(row, true)).toEqual(expectedOrder(profileId));
@@ -427,7 +427,7 @@ test("host row control: the same mixed draft without a comment keeps images and 
     await input.focus();
     await input.press("Enter");
     const request = await gate.waitForRequest();
-    expect(String(request.text)).not.toContain("Comment on a ");
+    expect(String(request.text)).not.toContain("Comment on ");
     gate.accept(0);
     const sent = page.getByTestId("user-message").filter({ hasText: BEFORE });
     await expect(sent).toHaveCount(1, { timeout: 30_000 });

@@ -84,6 +84,15 @@ async function stopClient() {
 }
 
 const status = () => page.evaluate(() => window.paseoDesktop.invoke("desktop_daemon_status"));
+// Paseo 0.19 asks each app to allow a plugin's unsandboxed code once.
+async function allowPluginIfAsked() {
+  const approval = page.getByTestId("plugin-execution-approval");
+  await approval.waitFor({ state: "visible", timeout: 15_000 }).catch(() => {});
+  if (!(await approval.isVisible())) return false;
+  await approval.getByRole("button", { name: /^(Allow|允许)$/ }).click();
+  await expect(approval).toHaveCount(0);
+  return true;
+}
 const composer = () => page.locator("[data-composer-input]:visible").first();
 
 try {
@@ -149,6 +158,7 @@ try {
     : `b64_${Buffer.from(workspaceId).toString("base64url")}`;
   const route = `paseo://app/h/${encodeURIComponent(before.serverId)}/workspace/${segment}`;
   await page.goto(route);
+  assert.ok(await allowPluginIfAsked(), "Paseo asks before running the installed plugin");
   await page.getByTestId("workspace-new-tab-button").filter({ visible: true }).first().click();
   await page.getByTestId("workspace-new-tab-menu-agent").filter({ visible: true }).first().click();
   const draft = "Draft saved before replacing Paseo";
@@ -182,6 +192,7 @@ try {
     (await cli("workspace", "ls")).some((workspace) => workspace.workspaceId === workspaceId),
   );
   await page.goto(route);
+  await allowPluginIfAsked();
   await expect(composer()).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
   await expect(composer()).toHaveText(draft);
   await page.screenshot({ path: path.join(artifacts, "paseo-daily-restored-draft.png") });

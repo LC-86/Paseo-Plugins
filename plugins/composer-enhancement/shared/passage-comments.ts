@@ -83,6 +83,18 @@ interface RawBlock {
   kind: PassageKind;
   lines: string[];
   quote: string;
+  /** Heading text when this block is a heading, ATX or setext. */
+  heading?: string;
+}
+
+/** Items of one list share a marker kind: the bullet character, or the ordered delimiter. */
+function listMarker(line: string): string {
+  const marker = LIST_ITEM.exec(line)![2];
+  return /\d/.test(marker) ? `n${marker.slice(-1)}` : marker;
+}
+
+function atxHeading(line: string): string {
+  return line.replace(/^ {0,3}#{1,6}[ \t]*/, "").replace(/[ \t]+#*[ \t]*$/, "");
 }
 
 function readFence(lines: string[], start: number, marker: string): number {
@@ -144,7 +156,8 @@ function readBlock(lines: string[], start: number): { end: number; block: RawBlo
     return { end, block: { kind: "code", lines: block, quote: block.join("\n") } };
   }
   if (HEADING.test(line) || THEMATIC.test(line)) {
-    return { end: start + 1, block: { kind: "other", lines: [line], quote: line } };
+    const heading = HEADING.test(line) ? atxHeading(line) : undefined;
+    return { end: start + 1, block: { kind: "other", lines: [line], quote: line, heading } };
   }
   if (LIST_ITEM.test(line)) return readListItem(lines, start);
   if (indentOf(line) >= 4) {
@@ -185,7 +198,16 @@ function readBlock(lines: string[], start: number): { end: number; block: RawBlo
     }
   }
   const block = lines.slice(start, end);
-  return { end, block: { kind, lines: block, quote: block.join("\n").trim() } };
+  const setext = kind === "other" && SETEXT.test(block[block.length - 1]);
+  return {
+    end,
+    block: {
+      kind,
+      lines: block,
+      quote: block.join("\n").trim(),
+      heading: setext ? block.slice(0, -1).join(" ").trim() : undefined,
+    },
+  };
 }
 
 /** Cuts a reply into the blocks it renders as. A streaming reply's last block is still growing. */
@@ -205,7 +227,12 @@ export function segmentPassages(text: string, phase: "streaming" | "complete"): 
     afterBlank = false;
     index = Math.max(end, index + 1);
   }
-  // Group consecutive list items into lists, and note the heading above every block.
+  // Group list items into lists (same marker kind, nothing else between) and note the heading
+  // above every block.
+  const markerOf = (position: number) =>
+    raw[position]?.block.kind === "listItem" ? listMarker(raw[position].block.lines[0]) : null;
+  const continues = (position: number) =>
+    markerOf(position) !== null && markerOf(position) === markerOf(position - 1);
   const listOf: ({ index: number; item: number; items: number } | null)[] = [];
   const headingOf: (string | null)[] = [];
   const ordinalOf: number[] = [];
@@ -214,16 +241,14 @@ export function segmentPassages(text: string, phase: "streaming" | "complete"): 
   let lists = 0;
   for (let position = 0; position < raw.length; position += 1) {
     const { block } = raw[position];
-    if (block.kind === "other" && HEADING.test(block.lines[0])) {
-      heading = block.lines[0].replace(/^ {0,3}#{1,6}[ \t]*/, "").replace(/[ \t]+#*[ \t]*$/, "");
-    }
+    if (block.heading !== undefined) heading = block.heading;
     headingOf.push(heading);
-    if (block.kind === "listItem" && raw[position - 1]?.block.kind !== "listItem") lists += 1;
     if (block.kind === "listItem") {
+      if (!continues(position)) lists += 1;
       let start = position;
-      while (raw[start - 1]?.block.kind === "listItem") start -= 1;
+      while (continues(start)) start -= 1;
       let end = position;
-      while (raw[end + 1]?.block.kind === "listItem") end += 1;
+      while (continues(end + 1)) end += 1;
       listOf.push({ index: lists, item: position - start + 1, items: end - start + 1 });
     } else {
       listOf.push(null);
@@ -234,12 +259,11 @@ export function segmentPassages(text: string, phase: "streaming" | "complete"): 
   return raw.map(({ block }, position) => {
     const growing = phase === "streaming" && position === raw.length - 1;
     const quotable = block.kind !== "other" && !growing && block.quote !== "";
-    const previous = raw[position - 1]?.block;
     return {
       kind: block.kind,
       source: block.lines.join("\n"),
       quote: quotable ? block.quote : null,
-      listContinues: block.kind === "listItem" && previous?.kind === "listItem",
+      listContinues: continues(position),
       location: {
         heading: headingOf[position],
         ordinal: ordinalOf[position],

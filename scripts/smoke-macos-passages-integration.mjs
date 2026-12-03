@@ -166,28 +166,12 @@ const results = [];
 const shot = (name) => page.screenshot({ path: path.join(artifacts, `${name}.png`) });
 const composer = () => page.locator("[data-composer-input]:visible").first();
 
-async function clipboard() {
-  return (
-    await run("pbpaste", [], { env: { ...process.env, LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8" } })
-  ).stdout;
-}
 const draftText = () =>
   composer().evaluate((element) =>
     Array.from(element.querySelectorAll(".cm-line"))
       .map((line) => line.textContent ?? "")
       .join("\n"),
   );
-const opacity = (locator) =>
-  locator.evaluate((element) => Number(getComputedStyle(element).opacity));
-
-async function copyCode(block, line) {
-  const button = block.getByRole("button", { name: /^(Copy code|复制代码)$/ });
-  await button.scrollIntoViewIfNeeded();
-  await block.getByText(line).hover();
-  await expect.poll(() => opacity(button)).toBe(1);
-  await button.click();
-}
-
 async function referenceOrder(root, sent) {
   const selector = sent
     ? '[data-testid="sent-inline-agent"], [data-testid="sent-inline-skill"], [data-testid="sent-inline-image"]'
@@ -201,6 +185,19 @@ async function referenceOrder(root, sent) {
           ? `skill:${(node.textContent ?? "").replace(/\s+/g, "")}`
           : `image:${/[\w.-]+\.png/.exec(node.textContent ?? "")?.[0] ?? node.textContent}`),
     ),
+  );
+}
+
+// The sent row's inline images in order: file name and, when the node holds an <img>, whether it loaded.
+async function sentImages(root) {
+  return root.getByTestId("sent-inline-image").evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const img = node.querySelector("img");
+      return {
+        name: /[\w.-]+\.png/.exec(node.textContent ?? "")?.[0] ?? null,
+        loaded: img ? img.complete && img.naturalWidth > 0 : null,
+      };
+    }),
   );
 }
 
@@ -508,6 +505,8 @@ try {
     const [, last] = admitted();
     assert.equal(admitted().length, 2);
     assert.equal(prompts().filter((entry) => entry.rejected).length, 1);
+    // The whole message, not a fragment: references' text, both sentences, one positioned group.
+    assert.equal(text(last), `调查员  看图 然后 /review first /summarize second ${BEFORE}${group(LOC2, ITEM, ON_ITEM)}${AFTER}`);
     assert.ok(text(last).includes(group(LOC2, ITEM, ON_ITEM)));
     assert.ok(!text(last).includes("list 1, under"));
     assert.equal(text(last).split("Comment on ").length, 2, "exactly one comment group");
@@ -539,6 +538,8 @@ try {
         cards: await page.getByTestId("passage-message").count(),
         inlineReferences: await referenceOrder(sent, true),
         inlineImages: await sent.getByTestId("sent-inline-image").count(),
+        imageNames: (await sentImages(sent)).map((image) => image.name),
+        undecodedImages: (await sentImages(sent)).filter((image) => image.loaded === false).length,
       };
     };
     const sentView = await observe("sent");
@@ -546,7 +547,7 @@ try {
     await expect(composer()).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
     const reloadedView = await observe("reloaded");
     const actual = { afterRefusal, retryTimeline, sentView, reloadedView };
-    const expectedView = { rowsWithComment: 1, visible: true, quoted: true, position: LOC2, cards: 0, inlineReferences: MIXED_ORDER, inlineImages: 2 };
+    const expectedView = { rowsWithComment: 1, visible: true, quoted: true, position: LOC2, cards: 0, inlineReferences: MIXED_ORDER, inlineImages: 2, imageNames: ["red.png", "blue.png"], undecodedImages: 0 };
     const expected = {
       afterRefusal: { timelineTexts: ["Explain draft handling."], cardsInTimeline: 0 },
       retryTimeline: ["Explain draft handling.", text(last)],

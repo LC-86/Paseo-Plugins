@@ -261,3 +261,14 @@ test("two comments saved in one draft stay in order, each paired with its own qu
   const secondComment = message.indexOf("My comment: 空行之后为什么从 0 开始？");
   assert.ok(0 < first && first < firstComment && firstComment < second && second < secondComment);
 });
+
+test("a setext heading names the section, and a changed list marker starts a new list", () => {
+  const text = "Old\n===\n\n- a\n- b\n\n1. one\n2. two\n\nNew title\n---------\n\n* a\n* b";
+  const blocks = quotable(text);
+  const [a, b, one, two, starA] = blocks.map(saved);
+  assert.match(a, /item 1 of 2 in list 1, under "Old"/);
+  assert.match(b, /item 2 of 2 in list 1, under "Old"/);
+  assert.match(one, /item 1 of 2 in list 2, under "Old"/);
+  assert.match(two, /item 2 of 2 in list 2, under "Old"/);
+  assert.match(starA, /item 1 of 2 in list 3, under "New title"/);
+});

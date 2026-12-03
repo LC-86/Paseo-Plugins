@@ -298,7 +298,9 @@ async function comment(button, label, textValue, { cancelFirst = false, previewT
     await editor.getByRole("button", { name: /^(Cancel|取消)$/ }).click();
     await expect(editor).toHaveCount(0);
     // Independent comparison: draft text, inline-reference order and image previews as before.
-    assert.deepEqual(await snapshot(), draftBefore, "cancel leaves the draft and attachments untouched");
+    const draftAfterCancel = await snapshot();
+    await writeFile(path.join(artifacts, `cancel-compare-${label}-${Date.now()}.json`), JSON.stringify({ draftBefore, draftAfterCancel }, null, 2));
+    assert.deepEqual(draftAfterCancel, draftBefore, "cancel leaves the draft and attachments untouched");
     assert.ok(!(await draftText()).includes("discard me"));
     await button.hover();
     await button.click();
@@ -478,6 +480,7 @@ try {
     await comment(quoteButton(ITEM, 1), "item", ON_ITEM);
     assert.deepEqual(await snapshot(), saved, "re-saving restores the exact pending draft");
     await shot("B-draft-restored-after-edit");
+    await writeFile(path.join(artifacts, "B-ac2-draft-edit.json"), JSON.stringify({ reopened: saved, afterDeletingComment: base, restored: await snapshot() }, null, 2));
 
     await writeFile(REJECT_FILE, "1");
     await composer().focus();

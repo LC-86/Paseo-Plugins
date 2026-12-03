@@ -706,11 +706,12 @@ try {
     const before = await checkReplies();
     const refusalNotice = "[System Error] Rejected by the isolated receiver";
     assert.deepEqual(before, [REPLY, refusalNotice, REPLY], "two provider replies and the host's explicit rejection notice");
-    assert.deepEqual(await snapshot(), { text: "", order: [], previews: 0 });
     await writeFile(REPLY_FILE, answer);
     try {
       await composer().click();
       await page.keyboard.insertText(question);
+      // The empty editor includes a visible placeholder. Check the actual draft after typing.
+      assert.deepEqual(await snapshot(), { text: question, order: [], previews: 0 });
       await page.keyboard.press("Enter");
       await expect.poll(() => admitted().length, { timeout: 30_000 }).toBe(1);
       await agentFixture("wait", { agentId });

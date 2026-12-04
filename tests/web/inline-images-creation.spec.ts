@@ -11,6 +11,10 @@ import {
 } from "../support/helpers/composer";
 import { installLocalDesktopHost } from "../support/helpers/local-desktop-host";
 import {
+  allowPluginExecution,
+  pluginApprovalSheet,
+} from "../support/helpers/plugin-execution-approval";
+import {
   connectNewWorkspaceDaemonClient,
   openGlobalNewWorkspaceComposer,
   selectWorkspaceIsolation,
@@ -58,6 +62,8 @@ for (const entry of ["new workspace", "new conversation draft"] as const) {
     test.setTimeout(120_000);
     const plugin = path.resolve(__dirname, "../../../../composer-enhancement-plugin");
     await installLocalDesktopHost(page, plugin, "darwin");
+    // Paseo 0.19 asks once before running a newly installed plugin in this app.
+    await page.addLocatorHandler(pluginApprovalSheet(page), () => allowPluginExecution(page));
     const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
     const previous = await client.getDaemonConfig();
     const workspace = await seedWorkspace({ repoPrefix: "inline-image-create-" });

@@ -592,6 +592,51 @@ try {
   await expect(composer).toHaveText("before after");
   await inputSession.detach();
 
+  if (testSentReferences && !testPointerClose) {
+    // The first message of a new workspace goes through its own creation flow; its images stay inline.
+    await page.goto(workspaceUrl);
+    await page.locator('[data-testid="sidebar-global-new-workspace"]:visible').first().click();
+    await expect(page).toHaveURL(/\/new(?:\?.*)?$/, { timeout: 30_000 });
+    await page.getByTestId("workspace-create-isolation-trigger").click();
+    await page.getByTestId("workspace-create-isolation-worktree").click();
+    await page.getByTestId("combined-model-selector").filter({ visible: true }).first().click();
+    const picker = page.getByTestId("combobox-desktop-container");
+    const mockModel = picker.getByText("Ten second stream", { exact: true });
+    await expect(picker).toBeVisible();
+    if (!(await mockModel.isVisible())) await picker.getByTestId("model-provider-mock").click();
+    await mockModel.click();
+    await expect(picker).toHaveCount(0);
+    await expect(composer).toHaveAttribute("contenteditable", "true", { timeout: 30_000 });
+    await composer.click();
+    await page.keyboard.insertText("新建工作区先看");
+    await pasteImage("image.png", samplePng.preview);
+    await composer.press("Meta+ArrowRight");
+    await page.keyboard.insertText("再看");
+    await pasteImage("detail.png", samplePng.detail);
+    await composer.press("Meta+ArrowRight");
+    await page.keyboard.insertText("比较差异。");
+    await expect(labels).toHaveCount(2);
+    await expect(composer).toHaveText(/新建工作区先看.*image[.]png.*再看.*detail[.]png.*比较差异。/);
+    await page.getByTestId("workspace-create-submit").click();
+    const created = page.getByTestId("user-message").filter({ hasText: "新建工作区先看" });
+    const createdImages = created.getByTestId("sent-inline-image");
+    const assertCreatedInline = async (name) => {
+      await expect(created).toHaveAttribute("aria-busy", "false", { timeout: 60_000 });
+      await created.scrollIntoViewIfNeeded();
+      await expect(createdImages).toHaveCount(2, { timeout: 30_000 });
+      await expectLoadedThumbnail(createdImages.nth(0));
+      await expectLoadedThumbnail(createdImages.nth(1));
+      await expect(created).toHaveText(/新建工作区先看.*image[.]png.*再看.*detail[.]png.*比较差异。/);
+      await expect(
+        created.getByRole("button", { name: /^(Open image attachment|打开图片附件)$/ }),
+      ).toHaveCount(0);
+      await page.screenshot({ path: path.join(artifacts, `new-workspace-inline-images-${name}.png`) });
+    };
+    await assertCreatedInline("sent");
+    await page.reload();
+    await assertCreatedInline("restored");
+  }
+
   await page.goto(gallery);
   await installedTab.click();
   const toggle = row.getByRole("switch");

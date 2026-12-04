@@ -1752,20 +1752,24 @@ index 2e3dc32..94df47b 100644
          try {
            const attachments = await Promise.all(imageFiles.map(fileToImageAttachment));
 diff --git a/packages/app/src/components/message.tsx b/packages/app/src/components/message.tsx
-index 57c71b9..53d26b7 100644
+index 57c71b9..7d63026 100644
 --- a/packages/app/src/components/message.tsx
 +++ b/packages/app/src/components/message.tsx
-@@ -1,4 +1,9 @@
+@@ -1,4 +1,13 @@
  import { AppearanceText } from "@/appearance/text";
 +import { useSentAgentReferences } from "@/composer/references/sent-agents";
 +import type { AgentReference } from "@/composer/references/agent-reference";
 +import { SentMessageContent } from "@/composer/references/message-content";
-+import { sentImagesKey, useSentImages } from "@/composer/references/sent-images";
++import {
++  mergeSentImagePositions,
++  sentImagesKey,
++  useSentImages,
++} from "@/composer/references/sent-images";
 +import type { RecognizedSkillReference } from "@/utils/agent-command-autocomplete";
  import { useDisclosureHold } from "@/agent-stream/disclosure";
  import { MessagePreview, MessageSender } from "@/components/user-message";
  import { useStableEvent } from "@/hooks/use-stable-event";
-@@ -111,7 +116,12 @@ interface UserMessageProps {
+@@ -111,7 +120,12 @@ interface UserMessageProps {
    serverId?: string;
    agentId?: string;
    messageId?: string;
@@ -1778,7 +1782,7 @@ index 57c71b9..53d26b7 100644
    images?: UserMessageImageAttachment[];
    attachments?: AgentAttachment[];
    timestamp: number;
-@@ -444,6 +454,8 @@ function UserMessageImagePill({
+@@ -444,6 +458,8 @@ function UserMessageImagePill({
    );
  }
  
@@ -1787,7 +1791,7 @@ index 57c71b9..53d26b7 100644
  const MESSAGE_TEXT_DATASET = { messageText: "true" };
  
  export const UserMessage = memo(function UserMessage({
-@@ -452,8 +464,13 @@ export const UserMessage = memo(function UserMessage({
+@@ -452,8 +468,13 @@ export const UserMessage = memo(function UserMessage({
    serverId,
    agentId,
    messageId,
@@ -1802,7 +1806,7 @@ index 57c71b9..53d26b7 100644
    attachments = [],
    timestamp,
    capabilities,
-@@ -474,7 +491,38 @@ export const UserMessage = memo(function UserMessage({
+@@ -474,7 +495,29 @@ export const UserMessage = memo(function UserMessage({
    );
    const resolvedDisableOuterSpacing = useDisableOuterSpacing(disableOuterSpacing);
    const hasText = message.trim().length > 0;
@@ -1814,19 +1818,10 @@ index 57c71b9..53d26b7 100644
 +    imageKey ? state.byMessage[imageKey] : undefined,
 +  );
 +  const shownAgents = useSentAgentReferences(imageKey, message, inlineAgents, agentReferences);
-+  const messageImages = useMemo(() => {
-+    if (!restoredImages) return images;
-+    const liveImages = new Map(images.map((image) => [image.id, image]));
-+    for (const saved of restoredImages) {
-+      const id =
-+        saved.uploadedId !== undefined && liveImages.has(saved.uploadedId)
-+          ? saved.uploadedId
-+          : saved.id;
-+      const live = liveImages.get(id);
-+      liveImages.set(id, live ? { ...live, inlineOffset: saved.inlineOffset } : saved);
-+    }
-+    return [...liveImages.values()];
-+  }, [images, restoredImages]);
++  const messageImages = useMemo(
++    () => mergeSentImagePositions(images, restoredImages),
++    [images, restoredImages],
++  );
 +
 +  const useInlineImages = isWeb && inlineImages;
 +  const { inline, separate } = useMemo(() => {
@@ -1842,7 +1837,7 @@ index 57c71b9..53d26b7 100644
    const hasAttachments = attachments.length > 0;
    const showTrailingRow = !isPending && hasText && (isCompact || isNative || isHovered);
    const formattedTimestamp = useMemo(
-@@ -540,7 +588,7 @@ export const UserMessage = memo(function UserMessage({
+@@ -540,7 +583,7 @@ export const UserMessage = memo(function UserMessage({
            <MessagePreview itemId={itemId}>
              {hasImages ? (
                <View style={imagePreviewContainerStyle}>
@@ -1851,7 +1846,7 @@ index 57c71b9..53d26b7 100644
                    <UserMessageImagePill
                      key={image.id}
                      image={image}
-@@ -570,13 +618,26 @@ export const UserMessage = memo(function UserMessage({
+@@ -570,13 +613,26 @@ export const UserMessage = memo(function UserMessage({
                  })}
                </View>
              ) : null}
@@ -5671,17 +5666,66 @@ index 0000000..aa8b007
 +  const restored = useSentAgents((state) => (key ? state.byMessage[key] : undefined));
 +  return enabled ? validAgentReferences(text, restored ?? live) : [];
 +}
+diff --git a/packages/app/src/composer/references/sent-images.test.ts b/packages/app/src/composer/references/sent-images.test.ts
+new file mode 100644
+index 0000000..bf7e35f
+--- /dev/null
++++ b/packages/app/src/composer/references/sent-images.test.ts
+@@ -0,0 +1,43 @@
++import { expect, it } from "vitest";
++import type { UserMessageImageAttachment } from "@/types/stream";
++import { mergeSentImagePositions } from "./sent-images";
++
++const local = (id: string, inlineOffset: number) => ({
++  id,
++  mimeType: "image/png",
++  storageType: "desktop-file" as const,
++  storageKey: `${id}.png`,
++  fileName: "image.png",
++  createdAt: 1,
++  inlineOffset,
++});
++const uploaded = (id: string): UserMessageImageAttachment => ({
++  id,
++  fileName: "image.png",
++  mimeType: "image/png",
++  size: 10,
++  path: `/uploads/${id}/image.png`,
++  storageType: "daemon-upload",
++});
++
++it("pairs positions by order when a created agent's history only knows upload ids", () => {
++  const merged = mergeSentImagePositions(
++    [uploaded("upload_a"), uploaded("upload_b")],
++    [local("att_a", 0), local("att_b", 3)],
++  );
++  expect(merged.map((image) => [image.id, image.inlineOffset])).toEqual([
++    ["upload_a", 0],
++    ["upload_b", 3],
++  ]);
++});
++
++it("uses linked upload ids and keeps unrelated history images separate", () => {
++  const merged = mergeSentImagePositions(
++    [uploaded("upload_a"), uploaded("upload_b")],
++    [{ ...local("att_b", 5), uploadedId: "upload_b" }],
++  );
++  expect(merged.map((image) => [image.id, image.inlineOffset])).toEqual([
++    ["upload_a", undefined],
++    ["upload_b", 5],
++  ]);
++});
 diff --git a/packages/app/src/composer/references/sent-images.ts b/packages/app/src/composer/references/sent-images.ts
 new file mode 100644
-index 0000000..b7374ca
+index 0000000..2d0a96e
 --- /dev/null
 +++ b/packages/app/src/composer/references/sent-images.ts
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,109 @@
 +import { z } from "zod";
 +import { create } from "zustand";
 +import { createJSONStorage, persist } from "zustand/middleware";
 +import { AttachmentMetadataSchema } from "@/stores/draft-store/state";
-+import type { UserMessageItem } from "@/types/stream";
++import type { UserMessageImageAttachment, UserMessageItem } from "@/types/stream";
 +
 +const sentImageSchema = AttachmentMetadataSchema.extend({
 +  inlineOffset: z.number().int().nonnegative(),
@@ -5757,6 +5801,34 @@ index 0000000..b7374ca
 +  } catch (error) {
 +    console.warn("[Composer] Could not remove rejected image positions", error);
 +  }
++}
++
++/** Put saved text positions back on the images a timeline row currently shows. */
++export function mergeSentImagePositions(
++  images: UserMessageImageAttachment[],
++  saved: readonly SentImage[] | undefined,
++): UserMessageImageAttachment[] {
++  if (!saved) return images;
++  const liveImages = new Map(images.map((image) => [image.id, image]));
++  const linked = saved.some(
++    (image) =>
++      liveImages.has(image.id) ||
++      (image.uploadedId !== undefined && liveImages.has(image.uploadedId)),
++  );
++  // Agent-creation flows upload images without reporting upload ids. History keeps the
++  // submitted order, so pair positions by order when every image was placed in the text.
++  if (!linked && saved.length === images.length) {
++    return images.map((image, index) => ({ ...image, inlineOffset: saved[index].inlineOffset }));
++  }
++  for (const image of saved) {
++    const id =
++      image.uploadedId !== undefined && liveImages.has(image.uploadedId)
++        ? image.uploadedId
++        : image.id;
++    const live = liveImages.get(id);
++    liveImages.set(id, live ? { ...live, inlineOffset: image.inlineOffset } : image);
++  }
++  return [...liveImages.values()];
 +}
 diff --git a/packages/app/src/composer/submission/writer.ts b/packages/app/src/composer/submission/writer.ts
 index 86fccf1..80b7c77 100644
@@ -6594,17 +6666,26 @@ index 4695c9c..662d0d7 100644
    sidebarItems: Record<PluginSidebarSection, PluginSidebarItemContribution[]>;
    // COMPAT(pluginSidebarAliases): added in v0.11.0, remove after 2027-03-29
 diff --git a/packages/app/src/screens/new-workspace-screen.tsx b/packages/app/src/screens/new-workspace-screen.tsx
-index 34abb6d..a71966b 100644
+index 34abb6d..d61cc1d 100644
 --- a/packages/app/src/screens/new-workspace-screen.tsx
 +++ b/packages/app/src/screens/new-workspace-screen.tsx
-@@ -1,3 +1,6 @@
+@@ -1,3 +1,7 @@
 +import type { AgentReference } from "@/composer/references/agent-reference";
 +import { saveSentAgents } from "@/composer/references/sent-agents";
++import { linkUploadedSentImages, saveSentImages } from "@/composer/references/sent-images";
 +import { createUserMessage } from "@/types/stream";
  import { useAddHost } from "@/hosts/add-host";
  import type { CreateWorkspaceRequestOptions } from "@getpaseo/client/internal/daemon-client";
  import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/messages";
-@@ -310,6 +313,7 @@ interface SubmitDraftInput {
+@@ -17,6 +21,7 @@ import { ComposerDock } from "@/composer/dock";
+ import { useComposerEditingSession, useComposerFullscreen } from "@/composer/editing-session";
+ import { FileDropZone } from "@/components/file-drop/file-drop-zone";
+ import {
++  buildTimelineImages,
+   resolveComposerAttachmentSubmitFormat,
+   splitComposerAttachmentsForSubmit,
+ } from "@/composer/attachments/submit";
+@@ -310,6 +315,7 @@ interface SubmitDraftInput {
    workspaceId: string;
    workspaceDirectory: string;
    text: string;
@@ -6612,7 +6693,7 @@ index 34abb6d..a71966b 100644
    attachments: ComposerAttachment[];
    provider: AgentProvider;
    composerState: NewWorkspaceComposerState;
-@@ -586,6 +590,7 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
+@@ -586,6 +592,7 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
            workspaceId: workspace.id,
            workspaceDirectory: workspace.workspaceDirectory,
            text,
@@ -6620,24 +6701,37 @@ index 34abb6d..a71966b 100644
            attachments,
            provider,
            composerState,
-@@ -595,6 +600,16 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
+@@ -595,6 +602,29 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
        },
      });
      if (!agent) throw new Error("Workspace creation returned no agent");
-+    saveSentAgents(
-+      serverId,
-+      agent.id,
-+      createUserMessage({
-+        clientMessageId: initialAgent.clientMessageId,
-+        text,
-+        timestamp: new Date(),
-+        agentReferences: payload.agentReferences,
-+      }),
-+    );
++    const sentMessage = createUserMessage({
++      clientMessageId: initialAgent.clientMessageId,
++      text,
++      timestamp: new Date(),
++      agentReferences: payload.agentReferences,
++      images: buildTimelineImages(wirePayload.images, attachments),
++    });
++    saveSentAgents(serverId, agent.id, sentMessage);
++    saveSentImages(serverId, agent.id, sentMessage);
++    // Uploads run in order, one per image; history returns them under the upload id.
++    const uploads = imagePayload.attachments;
++    if (
++      sentMessage.clientMessageId &&
++      uploads?.length &&
++      uploads.length === wirePayload.images.length
++    ) {
++      linkUploadedSentImages(
++        serverId,
++        agent.id,
++        sentMessage.clientMessageId,
++        wirePayload.images.map((image, index) => ({ id: image.id, uploadedId: uploads[index].id })),
++      );
++    }
      return agent;
    };
    // A retry after a failed agent start belongs to the ready workspace's draft, not to this creation.
-@@ -717,6 +732,7 @@ function submitWorkspaceDraft(input: SubmitDraftInput): SubmitOutcome {
+@@ -717,6 +747,7 @@ function submitWorkspaceDraft(input: SubmitDraftInput): SubmitOutcome {
      workspaceId,
      draftId,
      text: text.trim(),
@@ -6645,7 +6739,7 @@ index 34abb6d..a71966b 100644
      attachments,
      cwd: submission.cwd,
      provider: submission.provider,
-@@ -1709,6 +1725,7 @@ export function NewWorkspaceScreen({
+@@ -1709,6 +1740,7 @@ export function NewWorkspaceScreen({
        waitForForgeAutoAttachOnSubmit
        submitBehavior="preserve-and-lock"
        blurOnSubmit={true}
